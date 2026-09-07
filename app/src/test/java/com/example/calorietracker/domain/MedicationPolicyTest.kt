@@ -1,0 +1,35 @@
+package com.example.calorietracker.domain
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MedicationPolicyTest {
+    @Test fun deletingFirstMedicineDoesNotMarkSecondAsTaken() {
+        val old = listOf(MedicationDefinition("a", "甲", "08:00"), MedicationDefinition("b", "乙", "09:00"))
+        val current = MedicationPolicy.reconcile(old, "乙", "09:00")
+        assertEquals("b", current.single().id)
+        assertEquals(listOf(false), MedicationPolicy.takenFor(current, old, "1,0"))
+    }
+
+    @Test fun reorderAndTimeChangeKeepIdentity() {
+        val old = listOf(MedicationDefinition("a", "甲", "08:00"), MedicationDefinition("b", "乙", "09:00"))
+        val current = MedicationPolicy.reconcile(old, "乙,甲,丙", "10:00,08:00,12:00")
+        assertEquals(listOf("b", "a"), current.take(2).map { it.id })
+        assertEquals(listOf(false, true, false), MedicationPolicy.takenFor(current, old, "1,0"))
+        assertEquals(old, MedicationPolicy.decode(MedicationPolicy.encode(old)))
+    }
+
+    @Test fun legacyCatalogHasDeterministicDistinctIds() {
+        val first = MedicationPolicy.catalog("甲,甲", "08:00,20:00", "")
+        assertEquals(first, MedicationPolicy.catalog("甲,甲", "08:00,20:00", ""))
+        assertEquals(2, first.map { it.id }.distinct().size)
+    }
+
+    @Test fun snapshotKeepsRetiredMedicineAndItsTakenState() {
+        val old = listOf(MedicationDefinition("a", "甲", "08:00"), MedicationDefinition("b", "乙", "09:00"))
+        val current = listOf(old[1], MedicationDefinition("c", "丙", "12:00"))
+        val updated = MedicationPolicy.mergeTaken(old, "1,0", current, listOf(true, false))
+        assertEquals(listOf("a", "b", "c"), updated.first.map { it.id })
+        assertEquals("1,1,0", updated.second)
+    }
+}

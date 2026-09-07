@@ -54,7 +54,6 @@ import java.util.*
 
 import com.example.calorietracker.data.UserProfileEntity
 import com.example.calorietracker.ui.components.PixelJournalBanner
-import com.example.calorietracker.util.BitmapUtils
 import com.example.calorietracker.util.CalorieUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -215,10 +214,10 @@ private fun prepareChartData(
             }
             HeatmapMetric.Meds -> {
                 val profile = userProfile
-                if (profile == null || profile.medications.isBlank()) null
+                if (profile == null) null
                 else {
-                    val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    val taken = record.medicationTaken.split(",").map { it.trim() }
+                    val meds = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).medicines
+                    val taken = com.example.calorietracker.data.medicationPresentation(profile, record, record.date).taken.map { if (it) "1" else "0" }
                     val takenCount = meds.indices.count { it < taken.size && taken[it] == "1" }
                     if (record.medicationTaken.isNotBlank()) takenCount.toFloat() else null
                 }
@@ -869,11 +868,8 @@ fun generateCalendarBitmap(
         }
         HeatmapMetric.Meds -> {
             val profile = userProfile
-            val medMeds = if (profile == null || profile.medications.isBlank()) emptyList<String>() else profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-            val totalMeds = medMeds.size
             val takenCount = relevantRecords.sumOf { r ->
-                val t = r.medicationTaken.split(",").map { it.trim() }
-                medMeds.indices.count { it < t.size && t[it] == "1" }
+                com.example.calorietracker.data.medicationPresentation(profile, r, r.date).taken.count { it }
             }
             "💊 乖乖吃药！\n${periodStr}共服药 ${takenCount} 次~"
         }
@@ -1295,10 +1291,10 @@ fun generateCalendarBitmap(
                         }
                         HeatmapMetric.Meds -> {
                             val profile = userProfile
-                            if (profile == null || profile.medications.isBlank()) 0
+                            if (profile == null) 0
                             else {
-                                val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                val takenStr = record?.medicationTaken ?: ""
+                                val meds = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).medicines
+                                val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                 val taken = if (takenStr.isBlank()) emptyList() else takenStr.split(",").map { it.trim() }
                                 meds.indices.count { it < taken.size && taken[it] == "1" }
                             }
@@ -1317,9 +1313,9 @@ fun generateCalendarBitmap(
                         }
                         HeatmapMetric.Meds -> {
                             val profile = userProfile
-                            if (profile == null || profile.medications.isBlank()) false
+                            if (profile == null) false
                             else {
-                                val takenStr = record?.medicationTaken ?: ""
+                                val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                 takenStr.isNotBlank() && takenStr.contains("1")
                             }
                         }
@@ -1415,10 +1411,10 @@ fun generateCalendarBitmap(
                 }
                 HeatmapMetric.Meds -> {
                     val profile = userProfile
-                    if (profile == null || profile.medications.isBlank()) 0
+                    if (profile == null) 0
                     else {
-                        val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                        val takenStr = record?.medicationTaken ?: ""
+                        val meds = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).medicines
+                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                         val taken = if (takenStr.isBlank()) emptyList() else takenStr.split(",").map { it.trim() }
                         meds.indices.count { it < taken.size && taken[it] == "1" }
                     }
@@ -1437,9 +1433,9 @@ fun generateCalendarBitmap(
                 }
                 HeatmapMetric.Meds -> {
                     val profile = userProfile
-                    if (profile == null || profile.medications.isBlank()) false
+                    if (profile == null) false
                     else {
-                        val takenStr = record?.medicationTaken ?: ""
+                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                         takenStr.isNotBlank() && takenStr.contains("1")
                     }
                 }
@@ -1591,16 +1587,7 @@ fun generateCalendarBitmap(
     val iconSize = 100f
     
     // Load App Icon（采样解码，避免全尺寸解码；本函数现运行于 IO 线程）
-    val loadedIcon = run {
-        val iconFile = com.example.calorietracker.util.IconManager.getCustomIconFile(context)
-        val decoded = if (iconFile.exists()) {
-            BitmapUtils.decodeSampledFromPath(iconFile.absolutePath, iconSize.toInt() * 2)
-        } else {
-            val iconId = context.resources.getIdentifier("app_icon", "drawable", context.packageName)
-            if (iconId != 0) android.graphics.BitmapFactory.decodeResource(context.resources, iconId) else null
-        }
-        decoded?.let { Bitmap.createScaledBitmap(it, iconSize.toInt(), iconSize.toInt(), true) }
-    }
+    val loadedIcon = com.example.calorietracker.util.IconManager.loadIconBitmap(context, iconSize.toInt())
     if (loadedIcon != null) {
         val scaledIcon = loadedIcon
         canvas.save()
@@ -2009,10 +1996,10 @@ fun MonthCalendarMini(
                                 }
                                 HeatmapMetric.Meds -> {
                                     val profile = userProfile
-                                    if (profile == null || profile.medications.isBlank()) 0
+                                    if (profile == null) 0
                                     else {
-                                        val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                        val takenStr = record?.medicationTaken ?: ""
+                                        val meds = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).medicines
+                                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                         val taken = if (takenStr.isBlank()) emptyList() else takenStr.split(",").map { it.trim() }
                                         meds.indices.count { it < taken.size && taken[it] == "1" }
                                     }
@@ -2031,9 +2018,9 @@ fun MonthCalendarMini(
                                 }
                                 HeatmapMetric.Meds -> {
                                     val profile = userProfile
-                                    if (profile == null || profile.medications.isBlank()) false
+                                    if (profile == null) false
                                     else {
-                                        val takenStr = record?.medicationTaken ?: ""
+                                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                         takenStr.isNotBlank() && takenStr.contains("1")
                                     }
                                 }
@@ -2188,10 +2175,10 @@ fun MonthHeatmapView(
                                 }
                                 HeatmapMetric.Meds -> {
                                     val profile = userProfile
-                                    if (profile == null || profile.medications.isBlank()) 0
+                                    if (profile == null) 0
                                     else {
-                                        val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                        val takenStr = record?.medicationTaken ?: ""
+                                        val meds = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).medicines
+                                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                         val taken = if (takenStr.isBlank()) emptyList() else takenStr.split(",").map { it.trim() }
                                         meds.indices.count { it < taken.size && taken[it] == "1" }
                                     }
@@ -2210,9 +2197,9 @@ fun MonthHeatmapView(
                                 }
                                 HeatmapMetric.Meds -> {
                                     val profile = userProfile
-                                    if (profile == null || profile.medications.isBlank()) false
+                                    if (profile == null) false
                                     else {
-                                        val takenStr = record?.medicationTaken ?: ""
+                                        val takenStr = com.example.calorietracker.data.medicationPresentation(profile, record, record?.date.orEmpty()).taken.joinToString(",") { if (it) "1" else "0" }
                                         takenStr.isNotBlank() && takenStr.contains("1")
                                     }
                                 }

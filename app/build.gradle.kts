@@ -12,14 +12,16 @@ android {
         applicationId = "com.example.calorietracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "2.0.2"
+        versionCode = 18
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
     }
+
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
 
     buildTypes {
         release {
@@ -106,11 +108,23 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2023.08.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.room:room-testing:$room_version")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Expose the same runtime used by Gradle for the Unicode-path Windows test runner.
+tasks.register("exportDebugTestRuntime") {
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac", "bundleDebugClassesToRuntimeJar")
+    doLast {
+        val unitTest = tasks.named<Test>("testDebugUnitTest").get()
+        layout.buildDirectory.file("verification/unit-test-classpath.txt").get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(unitTest.classpath.files.joinToString("\n") { it.absolutePath }, Charsets.UTF_8)
+        }
+    }
 }

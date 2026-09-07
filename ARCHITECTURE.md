@@ -13,9 +13,9 @@
 
 ## 数据兼容
 
-Room 当前版本为 17。公开版旧库通过连续的 `MIGRATION_15_16`、`MIGRATION_16_17` 升级；后一段只对 `calorie_items` 添加可空营养标签快照，并新建 `food_templates`，不重建或删除旧表。
+Room 当前版本为 18。17→18 添加 user_profile.medicationIds 与 daily_records.medicationSnapshot，使用现存药单固化旧打卡位置；后续按 ID 映射并保留每日快照。公开版旧库通过连续的 `MIGRATION_15_16`、`MIGRATION_16_17` 升级；后一段只对 `calorie_items` 添加可空营养标签快照，并新建 `food_templates`，不重建或删除旧表。
 
-备份当前版本为 v6。恢复采用“校验后合并”：同 ID 条目更新，其他本机记录保留；旧备份未包含的新用户字段优先保留当前设备值。API Key 不进入手动备份，`ai_prefs.xml` 也被排除在 Android 系统备份外。
+备份当前版本为 v7。输入按文件内容识别旧 JSON 或 ZIP；压缩包与解压总量上限均为 100 MiB，JSON 10 MiB，单张图片 20 MiB，导出采用相同限制。恢复采用“校验后合并”：同 ID 条目更新，其他本机记录保留；旧备份未包含的新用户字段优先保留当前设备值。API Key 不进入手动备份，`ai_prefs.xml` 也被排除在 Android 系统备份外。
 
 ## 分享图保护边界
 
@@ -26,3 +26,14 @@ Room 当前版本为 17。公开版旧库通过连续的 `MIGRATION_15_16`、`MI
 - 纯逻辑：`NutritionCalculatorTest`、`CalendarDisplayPolicyTest`。
 - 数据库：`Migration16To17Test`，覆盖公开版 15→17 与 16→17，验证旧条目、旧对话、营养列和模板表。
 - 手测重点：覆盖安装、v5 及更旧备份导入、营养换算、AI 图片对话、首页长图和日历分享；另检查窄屏/大字体日历指标、指标隐藏和底部导航五个入口。
+
+## 2.1.0 状态和写入边界
+
+- MedicationPolicy 负责 ID 重用和打卡映射；MedicationPresentation 统一首页、日历与分享中的每日药单。
+- AiViewModel 使用请求代次、请求取消与消息互斥锁。清空历史后旧结果不得写入消息或待保存卡片；仅消费本次成功保存的卡片 ID。
+- AiService 监听 SharedPreferences 变化；OkHttp awaitResponse 将协程取消传递到 HTTP Call。图片编码与检索在后台执行。
+- AddEntryScreen 使用 SaveableStateHolder 隔离三个录入页；仅用户主动切换食物/运动时重置类型字段。提交使用冻结的输入快照；短暂数据库提交完成后再返回结果，避免页面退出时删除已提交的图片。
+- BackupManager 对导出、恢复与清空操作加互斥锁；导出读取一致的数据库快照。恢复先完整校验，再暂存图片；文件提交与数据库事务失败时回滚，提交阶段不会被页面取消打断。
+- LauncherIconManager 保持固定 alias/ID，先启用新入口再禁用其他入口；失败回退。资源原始 PNG 保持透明，XML 控制安全边距和主题色。
+
+大型页面进一步拆分、周报流程整体迁移至独立 ViewModel 属于后续结构工作，本次只修改与已确认问题直接相关的路径。

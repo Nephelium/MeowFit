@@ -16,6 +16,30 @@ interface UserDao {
 
     @Update
     suspend fun updateUserProfile(profile: UserProfileEntity)
+
+    @Query("UPDATE user_profile SET excludedExercises = :value WHERE id = 1")
+    suspend fun updateExcludedExercises(value: String)
+
+    @Query("UPDATE user_profile SET showMacros = :value WHERE id = 1")
+    suspend fun updateShowMacros(value: Boolean)
+
+    @Query("UPDATE user_profile SET sleepGoal = :value WHERE id = 1")
+    suspend fun updateSleepGoal(value: Float)
+
+    @Query("UPDATE user_profile SET selectedTodayThemeIndex = :index, hasSelectedTodayTheme = 1 WHERE id = 1")
+    suspend fun updateTodayTheme(index: Int)
+
+    @Query("UPDATE user_profile SET medicationEnabled = :enabled WHERE id = 1")
+    suspend fun updateMedicationEnabled(enabled: Boolean)
+
+    @Query("UPDATE user_profile SET medications = :medications, medicationTimes = :times WHERE id = 1")
+    suspend fun updateMedications(medications: String, times: String)
+
+    @Query("UPDATE user_profile SET medications = :names, medicationTimes = :times, medicationIds = :ids WHERE id = 1")
+    suspend fun updateMedicationCatalog(names: String, times: String, ids: String)
+
+    @Query("UPDATE user_profile SET weekStartDay = :value WHERE id = 1")
+    suspend fun updateWeekStartDay(value: Int)
 }
 
 @Dao
@@ -89,6 +113,12 @@ interface RecordDao {
 
     @Query("UPDATE daily_records SET medicationTaken = :taken WHERE date = :date")
     suspend fun updateMedicationTakenValue(date: String, taken: String)
+
+    @Query("UPDATE daily_records SET medicationTaken = :taken, medicationSnapshot = :snapshot WHERE date = :date")
+    suspend fun updateMedicationState(date: String, taken: String, snapshot: String)
+
+    @Query("UPDATE daily_records SET medicationSnapshot = :snapshot WHERE medicationSnapshot = ''")
+    suspend fun freezeLegacyMedicationSnapshots(snapshot: String)
     
     @Query("SELECT * FROM daily_records ORDER BY date DESC")
     fun getAllRecords(): Flow<List<DailyRecordEntity>>

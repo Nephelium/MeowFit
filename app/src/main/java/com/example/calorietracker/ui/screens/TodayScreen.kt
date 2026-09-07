@@ -465,7 +465,7 @@ fun TodayScreen(
     onDateChange: (String) -> Unit,
     onAddClick: (String) -> Unit,
     onDeleteItem: (CalorieItemEntity) -> Unit,
-    onUpdateItem: (CalorieItemEntity) -> Unit,
+    onUpdateItem: suspend (CalorieItemEntity) -> Result<Unit>,
     onUpdateWeight: (Float) -> Unit,
     onSaveExercise: (String, Double, String, String) -> Unit, // name, calories, startTime, endTime
     onUpdateWater: (Int) -> Unit,
@@ -790,8 +790,9 @@ fun TodayScreen(
             item = editingItem!!,
             onDismiss = { editingItem = null },
             onConfirm = { updatedItem ->
-                onUpdateItem(updatedItem)
-                editingItem = null
+                onUpdateItem(updatedItem).also { result ->
+                    if (result.isSuccess) editingItem = null
+                }
             },
             containerColor = dashboardCardColor,
             onContainerColor = dashboardOnCardColor,
@@ -842,8 +843,9 @@ fun TodayScreen(
     }
 
     if (showMedicationDialog && userProfile != null) {
-        val meds = if (userProfile.medications.isBlank()) emptyList() else userProfile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        val taken = if (dailyRecord?.medicationTaken.isNullOrBlank()) mutableListOf() else dailyRecord!!.medicationTaken.split(",").map { it.trim() == "1" }.toMutableList()
+        val medicationState = com.example.calorietracker.data.medicationPresentation(userProfile, dailyRecord, selectedDate)
+        val meds = medicationState.medicines.map { it.name }
+        val taken = medicationState.taken.toMutableList()
         MedicationCheckDialog(
             medications = meds,
             taken = taken,
@@ -1161,11 +1163,12 @@ fun TodayScreen(
             }
 
             // Medication Card
-            if (userProfile?.medicationEnabled == true && userProfile.medications.isNotBlank()) {
+            if (userProfile?.medicationEnabled == true && com.example.calorietracker.data.medicationPresentation(userProfile, dailyRecord, selectedDate).medicines.isNotEmpty()) {
                 item {
-                    val meds = userProfile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    val medTimes = if (userProfile.medicationTimes.isBlank()) emptyList<String>() else userProfile.medicationTimes.split(",").map { it.trim() }
-                    val taken = if (dailyRecord?.medicationTaken.isNullOrBlank()) emptyList<String>() else dailyRecord!!.medicationTaken.split(",").map { it.trim() }
+                    val medicationState = com.example.calorietracker.data.medicationPresentation(userProfile, dailyRecord, selectedDate)
+                    val meds = medicationState.medicines.map { it.name }
+                    val medTimes = medicationState.medicines.map { it.time }
+                    val taken = medicationState.taken.map { if (it) "1" else "0" }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         meds.chunked(3).forEachIndexed { chunkIndex, rowMeds ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1330,7 +1333,7 @@ fun TodayScreen(
 fun EditRecordDialog(
     item: CalorieItemEntity,
     onDismiss: () -> Unit,
-    onConfirm: (CalorieItemEntity) -> Unit,
+    onConfirm: suspend (CalorieItemEntity) -> Result<Unit>,
     containerColor: Color,
     onContainerColor: Color,
     accentColor: Color
@@ -1422,7 +1425,7 @@ fun EditRecordDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = containerColor),
@@ -1583,6 +1586,7 @@ fun EditRecordDialog(
                 ) {
                     Button(
                         onClick = onDismiss,
+                        enabled = !isSaving,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentColor.copy(alpha = 0.72f),
                             contentColor = PixelInk
@@ -1598,70 +1602,46 @@ fun EditRecordDialog(
                             val p = CalorieUtils.parseDecimalInput(protein) ?: 0.0
                             val f = CalorieUtils.parseDecimalInput(fat) ?: 0.0
 
-                            if (name.isNotBlank() && cal != null) {
+                            if (name.isNotBlank() && cal != null && listOf(cal, c, p, f).all { it.isFinite() && it >= 0 }) {
+                                val draftImageUri = selectedImageUri
+                                var draftNotes = notes
+                                if (isExercise) {
+                                    val minutes = CalorieUtils.calculateDuration(startTimeStr, endTimeStr)
+                                    if (minutes > 0) {
+                                        val durationRegex = Regex("时长[:：]\\s*\\d+\\s*分钟")
+                                        draftNotes = if (durationRegex.containsMatchIn(draftNotes))
+                                            draftNotes.replace(durationRegex, "时长: ${minutes}分钟")
+                                        else listOf(draftNotes, "时长: ${minutes}分钟").filter { it.isNotBlank() }.joinToString(", ")
+                                    }
+                                }
+                                val draft = item.copy(name = name, calories = cal,
+                                    carbs = if (isExercise) 0.0 else c, protein = if (isExercise) 0.0 else p, fat = if (isExercise) 0.0 else f,
+                                    time = if (isExercise) startTimeStr else time, mealCategory = if (isExercise) null else selectedMealCategory,
+                                    notes = draftNotes, imageUrl = currentImagePath)
                                 isSaving = true
                                 coroutineScope.launch {
-                                    val finalImagePath = withContext(Dispatchers.IO) {
-                                        selectedImageUri?.let {
-                                            ImageStorageUtils.compressAndSaveImage(context, it)
+                                    var createdImage: String? = null
+                                    var committed = false
+                                    try {
+                                        createdImage = withContext(Dispatchers.IO) {
+                                            draftImageUri?.let { ImageStorageUtils.compressAndSaveImage(context, it) }
                                         }
-                                    } ?: currentImagePath
-
-                                    if (isExercise) {
-                                        var newNotes = notes
-                                        try {
-                                            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-                                            val start = sdf.parse(startTimeStr)
-                                            val end = sdf.parse(endTimeStr)
-                                            if (start != null && end != null) {
-                                                var diff = end.time - start.time
-                                                if (diff < 0) diff += 24 * 60 * 60 * 1000
-                                                val minutes = diff / (1000 * 60)
-                                                val durationRegex = Regex("时长[:：]\\s*\\d+\\s*分钟")
-                                                newNotes = if (durationRegex.containsMatchIn(newNotes)) {
-                                                    newNotes.replace(
-                                                        durationRegex,
-                                                        "时长: ${minutes}分钟"
-                                                    )
-                                                } else if (newNotes.isBlank()) {
-                                                    "时长: ${minutes}分钟"
-                                                } else {
-                                                    "$newNotes, 时长: ${minutes}分钟"
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            // Keep the user's notes when the optional time format is invalid.
+                                        check(draftImageUri == null || createdImage != null) { "图片保存失败，请检查剩余空间" }
+                                        onConfirm(draft.copy(imageUrl = createdImage ?: draft.imageUrl)).getOrThrow()
+                                        committed = true
+                                    } catch (error: kotlinx.coroutines.CancellationException) {
+                                        throw error
+                                    } catch (error: Exception) {
+                                        android.widget.Toast.makeText(context, error.localizedMessage ?: "保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        if (!committed) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                            ImageStorageUtils.deleteRecordImage(context, createdImage)
                                         }
-                                        onConfirm(
-                                            item.copy(
-                                                name = name,
-                                                calories = cal,
-                                                carbs = 0.0,
-                                                protein = 0.0,
-                                                fat = 0.0,
-                                                time = startTimeStr,
-                                                mealCategory = null,
-                                                notes = newNotes,
-                                                imageUrl = finalImagePath
-                                            )
-                                        )
-                                    } else {
-                                        onConfirm(
-                                            item.copy(
-                                                name = name,
-                                                calories = cal,
-                                                carbs = c,
-                                                protein = p,
-                                                fat = f,
-                                                time = time,
-                                                mealCategory = selectedMealCategory,
-                                                notes = notes,
-                                                imageUrl = finalImagePath
-                                            )
-                                        )
+                                        isSaving = false
                                     }
-                                    isSaving = false
                                 }
+                            } else {
+                                android.widget.Toast.makeText(context, "请填写名称及有效的非负数值", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },
                         enabled = !isSaving,
@@ -3142,8 +3122,9 @@ fun generateTodayLongScreenshot(
     val waterText = "${dailyRecord?.totalWater ?: 0} ml"
     val sleepHour = (dailyRecord?.sleepDuration ?: 0) / 60
     val sleepMinute = (dailyRecord?.sleepDuration ?: 0) % 60
-    val medMeds = if (userProfile?.medications.isNullOrBlank()) emptyList<String>() else userProfile!!.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-    val medTaken = if (dailyRecord?.medicationTaken.isNullOrBlank()) emptyList<String>() else dailyRecord!!.medicationTaken.split(",").map { it.trim() }
+    val medicationState = com.example.calorietracker.data.medicationPresentation(userProfile, dailyRecord, selectedDate)
+    val medMeds = medicationState.medicines.map { it.name }
+    val medTaken = medicationState.taken.map { if (it) "1" else "0" }
     val medCount = medMeds.indices.count { it < medTaken.size && medTaken[it] == "1" }
     val medText = if (medMeds.isEmpty()) "未设置" else "${medCount}/${medMeds.size} 种"
     val metricList = buildList {

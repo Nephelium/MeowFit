@@ -1,6 +1,11 @@
 package com.example.calorietracker.data.ai
 
 import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.CancellationException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -42,7 +47,7 @@ data class AiResponse(
     val summary: String? = null
 )
 
-class AiService(context: Context) {
+open class AiService(context: Context) {
     private val prefs = context.getSharedPreferences("ai_prefs", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
         .connectTimeout(120, TimeUnit.SECONDS)
@@ -169,6 +174,14 @@ class AiService(context: Context) {
 """
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeConfig() = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(getConfig()) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(getConfig())
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
+
     fun getConfig(): AiConfig {
         return AiConfig(
             apiKey = prefs.getString("api_key", "") ?: "",
@@ -200,7 +213,7 @@ class AiService(context: Context) {
         return sendMessageWithImage(text, emptyList(), userWeight, history)
     }
     
-    suspend fun sendMessageWithImage(text: String, bitmaps: List<Bitmap>, userWeight: Float, history: List<ChatMessage> = emptyList()): AiResponse {
+    open suspend fun sendMessageWithImage(text: String, bitmaps: List<Bitmap>, userWeight: Float, history: List<ChatMessage> = emptyList()): AiResponse = withContext(Dispatchers.IO) {
         val config = getConfig()
         if (config.apiKey.isBlank()) throw Exception("API Key is missing")
         
@@ -233,7 +246,7 @@ class AiService(context: Context) {
             messages.add(mapOf("role" to "user", "content" to text))
         }
 
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val requestBody = mapOf(
                 "model" to config.modelName,
                 "messages" to messages
@@ -287,9 +300,11 @@ class AiService(context: Context) {
                     .post(jsonBody.toRequestBody(jsonMediaType))
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).awaitResponse().use { response ->
                     response.isSuccessful
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 false
@@ -332,8 +347,8 @@ class AiService(context: Context) {
         return masked.take(500)
     }
 
-    private fun executeRequest(request: Request): AiResponse {
-        client.newCall(request).execute().use { response ->
+    private suspend fun executeRequest(request: Request): AiResponse {
+        client.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) {
                 // Try to read error body
                 val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
@@ -391,7 +406,7 @@ class AiService(context: Context) {
                 .post(jsonBody.toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
                     throw Exception("API Error: ${response.code} - $errorBody")
@@ -434,7 +449,7 @@ class AiService(context: Context) {
                 .post(jsonBody.toRequestBody(jsonMediaType))
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
                     throw Exception("API Error: ${response.code} - $errorBody")

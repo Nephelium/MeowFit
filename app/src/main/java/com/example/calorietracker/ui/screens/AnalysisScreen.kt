@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.example.calorietracker.CalorieTrackerApp
 import com.example.calorietracker.data.*
 import com.example.calorietracker.data.ai.AiService
+import com.example.calorietracker.domain.WeeklyAnalysisPolicy
 import com.example.calorietracker.ui.AiViewModel
 import com.example.calorietracker.ui.components.PixelJournalBanner
 import com.example.calorietracker.ui.components.PixelCat
@@ -225,7 +226,6 @@ fun AnalysisScreen(
     var showConsentDialog by remember { mutableStateOf(false) }
     var generatingWeek by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var autoGenerateAfterConsent by remember { mutableStateOf(false) }
 
     // Date range dialog state
     var showDateRangeDialog by remember { mutableStateOf(false) }
@@ -234,11 +234,18 @@ fun AnalysisScreen(
 
     // Shared generation logic — used by buttons and auto-generation
     // If startDate/endDate are null, defaults to past 12 weeks
-    suspend fun generateAllWeeks(dao: AnalysisDao, startDate: LocalDate? = null, endDate: LocalDate? = null) {
-        val start = startDate ?: getCurrentWeekMonday().minusWeeks(12)
-        val end = endDate ?: LocalDate.now()
+    suspend fun generateAllWeeks(
+        dao: AnalysisDao,
+        startDate: LocalDate? = null,
+        endDate: LocalDate? = null,
+        includeCurrentWeek: Boolean = false
+    ) {
+        val today = LocalDate.now()
+        val latestClosedMonday = WeeklyAnalysisPolicy.latestClosedWeekMonday(today)
+        val start = startDate ?: latestClosedMonday.minusWeeks(11)
+        val end = endDate ?: latestClosedMonday.plusDays(6)
         var monday = getWeekMonday(start)
-        val endMonday = getWeekMonday(end)
+        val endMonday = WeeklyAnalysisPolicy.eligibleEndMonday(end, today, includeCurrentWeek)
         while (!monday.isAfter(endMonday)) {
             val weekStartStr = monday.toString()
             val existing = dao.getSummary(weekStartStr)
@@ -291,9 +298,9 @@ fun AnalysisScreen(
         }
     }
 
-    // Auto-generate after user consents
-    LaunchedEffect(autoGenerateAfterConsent) {
-        if (!autoGenerateAfterConsent) return@LaunchedEffect
+    // Re-check missing closed weeks whenever the page is entered or its source data changes.
+    LaunchedEffect(consentGiven, records, allItems) {
+        if (!consentGiven) return@LaunchedEffect
         val dao = analysisDao ?: return@LaunchedEffect
         try {
             generateAllWeeks(dao)
@@ -301,7 +308,6 @@ fun AnalysisScreen(
             errorMessage = "生成失败：${e.localizedMessage}"
         } finally {
             generatingWeek = null
-            autoGenerateAfterConsent = false
         }
     }
 
@@ -325,7 +331,6 @@ fun AnalysisScreen(
                     prefs.edit().putBoolean(consentKey, true).apply()
                     consentGiven = true
                     showConsentDialog = false
-                    autoGenerateAfterConsent = true
                 }) {
                     Text("开始分析", color = accentColor)
                 }
@@ -877,7 +882,12 @@ fun AnalysisScreen(
                         scope.launch {
                             val dao = analysisDao ?: return@launch
                             try {
-                                generateAllWeeks(dao, rangeStartDate, rangeEndDate)
+                                generateAllWeeks(
+                                    dao,
+                                    rangeStartDate,
+                                    rangeEndDate,
+                                    includeCurrentWeek = true
+                                )
                             } catch (e: Exception) {
                                 errorMessage = "生成失败：${e.localizedMessage}"
                             } finally {

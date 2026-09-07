@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WeeklySummaryEntity::class,
         FoodTemplateEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -27,6 +27,20 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun foodTemplateDao(): FoodTemplateDao
 
     companion object {
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE user_profile ADD COLUMN medicationIds TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE daily_records ADD COLUMN medicationSnapshot TEXT NOT NULL DEFAULT ''")
+                database.query("SELECT medications, medicationTimes FROM user_profile WHERE id = 1").use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val catalog = com.example.calorietracker.domain.MedicationPolicy.catalog(cursor.getString(0), cursor.getString(1), "")
+                        database.execSQL("UPDATE user_profile SET medicationIds = ? WHERE id = 1", arrayOf(catalog.joinToString(",") { it.id }))
+                        database.execSQL("UPDATE daily_records SET medicationSnapshot = ?", arrayOf(com.example.calorietracker.domain.MedicationPolicy.encode(catalog)))
+                    }
+                }
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE user_profile ADD COLUMN excludedExercises TEXT NOT NULL DEFAULT ''")
@@ -235,7 +249,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
-                    MIGRATION_16_17
+                    MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
                 .build()
                 INSTANCE = instance

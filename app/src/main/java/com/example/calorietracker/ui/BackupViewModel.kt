@@ -63,6 +63,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 _lastAutoBackupTime.value = formatTime(backupManager.getAutoBackupTime())
                 if (!success) _status.value = "自动备份未能写入下载目录，下次启动会重试"
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "自动备份失败: ${e.localizedMessage ?: "未知错误"}"
             }
         }
@@ -74,8 +75,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _status.value = "正在备份..."
             try {
                 val success = backupManager.performManualBackup(uri)
-                _status.value = if (success) "备份成功" else "备份失败"
+                _status.value = if (success) "备份成功" else "备份失败：${backupManager.lastError ?: "无法写入目标文件"}"
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "错误: ${e.localizedMessage}"
             } finally {
                 _isLoading.value = false
@@ -89,10 +91,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _status.value = "正在备份到下载目录..."
             try {
                 val data = backupManager.performAutoBackup() // Re-use auto backup logic which includes export
-                _status.value = if (data) "备份成功: MeowFit_AutoBackup.zip" else "备份失败"
+                _status.value = if (data) "备份成功: MeowFit_AutoBackup.zip" else "备份失败：${backupManager.lastError ?: "无法写入目标文件"}"
                 // Update last auto backup time since we ran it
                 _lastAutoBackupTime.value = formatTime(backupManager.getAutoBackupTime())
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "错误: ${e.localizedMessage}"
             } finally {
                 _isLoading.value = false
@@ -106,8 +109,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _status.value = "正在恢复..."
             try {
                 val success = backupManager.restoreFromUri(uri)
-                _status.value = if (success) "恢复成功" else "恢复失败"
+                _status.value = if (success) "恢复成功" else "恢复失败：${backupManager.lastError ?: "无法读取备份文件"}"
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "错误: ${e.localizedMessage}"
             } finally {
                 _isLoading.value = false
@@ -120,10 +124,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _isLoading.value = true
             _status.value = "正在清空数据与缓存..."
             try {
-                withContext(Dispatchers.IO) {
-                    db.clearAllTables()
-                }
-                val cacheCleared = backupManager.clearAllCacheFiles()
+                val cacheCleared = backupManager.clearAllDataAndCache()
                 _lastAutoBackupTime.value = formatTime(backupManager.getAutoBackupTime())
                 _status.value = if (cacheCleared) {
                     "已清空所有数据与缓存，请从备份恢复"
@@ -131,6 +132,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     "数据已清空，部分缓存清理失败"
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "错误: ${e.localizedMessage}"
             } finally {
                 _isLoading.value = false

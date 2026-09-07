@@ -2,7 +2,6 @@ package com.example.calorietracker.util
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
@@ -52,26 +51,7 @@ object IconManager {
     }
 
     fun loadIconBitmap(context: Context, size: Int): Bitmap? {
-        return try {
-            val file = getCustomIconFile(context)
-            val source: Bitmap? = if (file.exists()) {
-                // 走 BitmapUtils：带采样（防 OOM）与 EXIF 旋转校正
-                BitmapUtils.decodeSampledFromPath(file.absolutePath, size)
-            } else {
-                val iconId = context.resources.getIdentifier(
-                    "app_icon", "drawable", context.packageName
-                )
-                if (iconId != 0) {
-                    BitmapFactory.decodeResource(context.resources, iconId)
-                } else null
-            }
-            source?.let {
-                Bitmap.createScaledBitmap(it, size, size, true)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+        return LauncherIconManager.loadSelectedIconBitmap(context, size)
     }
 
     fun deleteCustomIcon(context: Context): Boolean {

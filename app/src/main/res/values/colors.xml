@@ -7,4 +7,9 @@
     <color name="teal_700">#018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="icon_cat_journal_background">#F3D5C3</color>
+    <color name="icon_retro_anime_background">#F4D66F</color>
+    <color name="icon_minimal_fitness_background">#F5EBDD</color>
+    <color name="icon_soft_cute_background">#CFE2C4</color>
+    <color name="icon_pixel_sport_background">#9BD8DD</color>
 </resources>

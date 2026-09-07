@@ -32,9 +32,9 @@ fun SystemPromptSettingsScreen(
     var analysisPrompt by remember { mutableStateOf(config.customAnalysisPrompt ?: AiService.DEFAULT_ANALYSIS_PROMPT) }
 
     LaunchedEffect(config) {
-        if (config.customChatPrompt != null) chatPrompt = config.customChatPrompt!!
-        if (config.customImagePrompt != null) imagePrompt = config.customImagePrompt!!
-        if (config.customAnalysisPrompt != null) analysisPrompt = config.customAnalysisPrompt!!
+        chatPrompt = config.customChatPrompt ?: AiService.DEFAULT_CHAT_PROMPT
+        imagePrompt = config.customImagePrompt ?: AiService.DEFAULT_IMAGE_PROMPT
+        analysisPrompt = config.customAnalysisPrompt ?: AiService.DEFAULT_ANALYSIS_PROMPT
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }

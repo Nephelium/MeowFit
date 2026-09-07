@@ -10,6 +10,9 @@ import com.example.calorietracker.data.DailyRecordEntity
 import com.example.calorietracker.data.FoodTemplateEntity
 import com.example.calorietracker.data.UserProfileEntity
 import com.example.calorietracker.data.WeeklySummaryEntity
+import com.example.calorietracker.data.medicationCatalog
+import com.example.calorietracker.domain.MedicationPolicy
+import com.example.calorietracker.domain.BackupFormatPolicy
 import com.example.calorietracker.domain.nutrition.AmountUnit
 import com.example.calorietracker.domain.nutrition.EnergyUnit
 import com.example.calorietracker.util.AppImageStore
@@ -21,15 +24,22 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.Calendar
 import java.util.UUID
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -57,6 +67,7 @@ data class BackupUserProfile(
     val medicationEnabled: Boolean? = null,
     val medications: String? = null,
     val medicationTimes: String? = null,
+    val medicationIds: String? = null,
     val createdAt: String? = null
 ) {
     fun toEntity(existing: UserProfileEntity? = null): UserProfileEntity {
@@ -84,6 +95,8 @@ data class BackupUserProfile(
             medicationEnabled = medicationEnabled ?: existing?.medicationEnabled ?: false,
             medications = medications ?: existing?.medications ?: "",
             medicationTimes = medicationTimes ?: existing?.medicationTimes ?: "",
+            medicationIds = medicationIds ?: if (medications == null) existing?.medicationIds.orEmpty() else
+                MedicationPolicy.catalog(medications, medicationTimes.orEmpty(), "").joinToString(",") { it.id },
             createdAt = createdAt ?: existing?.createdAt ?: java.time.Instant.now().toString()
         )
     }
@@ -111,6 +124,7 @@ data class BackupUserProfile(
                 medicationEnabled = entity.medicationEnabled,
                 medications = entity.medications,
                 medicationTimes = entity.medicationTimes,
+                medicationIds = entity.medicationIds,
                 createdAt = entity.createdAt
             )
         }
@@ -127,7 +141,7 @@ data class BackupData(
     val customChatPrompt: String? = null,
     val customImagePrompt: String? = null,
     val customAnalysisPrompt: String? = null,
-    val version: Int = 6,
+    val version: Int = 7,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -144,10 +158,11 @@ class BackupManager(
     private val backupDir = File(context.filesDir, "backups")
 
     private companion object {
-        const val CURRENT_BACKUP_VERSION = 6
-        const val MAX_ARCHIVE_BYTES = 100L * 1024L * 1024L
-        const val MAX_JSON_BYTES = 10L * 1024L * 1024L
-        const val MAX_IMAGE_BYTES = 20L * 1024L * 1024L
+        const val CURRENT_BACKUP_VERSION = BackupFormatPolicy.CURRENT_VERSION
+        const val MAX_ARCHIVE_BYTES = BackupFormatPolicy.MAX_ARCHIVE_BYTES
+        const val MAX_JSON_BYTES = BackupFormatPolicy.MAX_JSON_BYTES
+        const val MAX_IMAGE_BYTES = BackupFormatPolicy.MAX_IMAGE_BYTES
+        val operationMutex = Mutex()
     }
 
     init {
@@ -178,7 +193,32 @@ class BackupManager(
         return String.format(Locale.US, "%02d:%02d", hour, minute)
     }
 
+    @Volatile var lastError: String? = null
+        private set
+
+    private fun validateIncomingData(data: BackupData) {
+        require(data.dailyRecords.all { normalizeDate(it.date) != null }) { "备份存在无效记录日期" }
+        require(data.calorieItems.all { normalizeDate(it.date) != null && it.type in setOf("food", "exercise") &&
+            listOf(it.calories, it.carbs, it.protein, it.fat).all { value -> value.isFinite() && value >= 0.0 } }) { "备份存在无效饮食或运动记录" }
+        require(data.weeklySummaries.all { normalizeDate(it.weekStartDate) != null }) { "备份存在无效周报日期" }
+        require(data.aiChatMessages.all { it.role in setOf("user", "assistant") && !it.content.isNullOrBlank() &&
+            (it.weekStartDate == null || normalizeDate(it.weekStartDate) != null) }) { "备份存在无效对话记录" }
+        require(data.foodTemplates.all { !it.name.isNullOrBlank() && it.referenceAmount.isFinite() && it.referenceAmount > 0 &&
+            it.energyValue.isFinite() && it.energyValue >= 0 }) { "备份存在无效食物模板" }
+        val dates = data.dailyRecords.map { normalizeDate(it.date) }
+        require(dates.distinct().size == dates.size) { "备份存在重复日期" }
+        val ids = data.calorieItems.mapNotNull { it.id?.takeIf(String::isNotBlank) }
+        require(ids.distinct().size == ids.size) { "备份存在重复记录 ID" }
+        data.userProfile?.let { profile ->
+            profile.medicationIds?.takeIf { it.isNotBlank() }?.split(",")?.let { medicineIds ->
+                require(medicineIds.none { it.isBlank() } && medicineIds.distinct().size == medicineIds.size &&
+                    medicineIds.size == profile.medications.orEmpty().split(",").count { it.isNotBlank() }) { "药品 ID 与目录不匹配" }
+            }
+        }
+    }
+
     private fun sanitizeBackupData(backupData: BackupData): BackupData {
+        validateIncomingData(backupData)
         fun nonNegativeOrNull(value: Double?): Double? = value?.takeIf { it.isFinite() && it >= 0.0 }
         val normalizedDailyRecords = backupData.dailyRecords.mapNotNull { record ->
             val date = normalizeDate(runCatching { record.date }.getOrNull()) ?: return@mapNotNull null
@@ -195,7 +235,10 @@ class BackupManager(
                 totalWater = runCatching { record.totalWater }.getOrDefault(0).coerceAtLeast(0),
                 sleepDuration = runCatching { record.sleepDuration }.getOrDefault(0).coerceAtLeast(0),
                 // Gson 反序列化旧备份缺失字段时不会抛异常而是留下 null，必须判 null 兜底
-                medicationTaken = (runCatching { record.medicationTaken }.getOrNull()) ?: ""
+                medicationTaken = (runCatching { record.medicationTaken }.getOrNull()) ?: "",
+                medicationSnapshot = record.medicationSnapshot?.takeIf { it.isNotBlank() }
+                    ?.also { MedicationPolicy.decode(it) }
+                    ?: MedicationPolicy.encode(backupData.userProfile?.toEntity()?.medicationCatalog().orEmpty())
             )
         }.associateBy { it.date }.values.toList()
 
@@ -320,12 +363,14 @@ class BackupManager(
             throw IllegalArgumentException("Backup JSON root is not object")
         }
         val obj = root.asJsonObject
+        require(listOf("userProfile", "dailyRecords", "calorieItems", "aiChatMessages", "weeklySummaries", "foodTemplates").any { obj.has(it) }) { "文件不包含 MeowFit 备份数据" }
         val userProfile = parseUserProfile(obj)
         val dailyRecords = parseDailyRecords(obj)
         val calorieItems = parseCalorieItems(obj)
         val weeklySummaries = parseWeeklySummaries(obj)
         val foodTemplates = parseFoodTemplates(obj)
-        val version = obj.getSafeInt("version") ?: 1
+        val version = if (obj.has("version")) requireNotNull(obj.getSafeInt("version")) { "备份版本无效" } else 1
+        BackupFormatPolicy.validateVersion(version)
         val timestamp = obj.getSafeLong("timestamp") ?: System.currentTimeMillis()
         val customChatPrompt = obj.getSafeString("customChatPrompt")
         val customImagePrompt = obj.getSafeString("customImagePrompt")
@@ -349,41 +394,48 @@ class BackupManager(
     private fun parseUserProfile(obj: JsonObject): BackupUserProfile? {
         val userElement = obj.get("userProfile") ?: return null
         if (userElement.isJsonNull) return null
-        return runCatching { gson.fromJson(userElement, BackupUserProfile::class.java) }.getOrNull()
+        return gson.fromJson(userElement, BackupUserProfile::class.java)
     }
 
     private fun parseDailyRecords(obj: JsonObject): List<DailyRecordEntity> {
         return parseArray(obj.get("dailyRecords")).mapNotNull { element ->
-            runCatching { gson.fromJson(element, DailyRecordEntity::class.java) }.getOrNull()
+            require(!element.isJsonNull) { "备份存在空条目" }
+            gson.fromJson(element, DailyRecordEntity::class.java)
         }
     }
 
     private fun parseCalorieItems(obj: JsonObject): List<CalorieItemEntity> {
         return parseArray(obj.get("calorieItems")).mapNotNull { element ->
-            runCatching { gson.fromJson(element, CalorieItemEntity::class.java) }.getOrNull()
+            require(!element.isJsonNull) { "备份存在空条目" }
+            gson.fromJson(element, CalorieItemEntity::class.java)
         }
     }
 
     private fun parseWeeklySummaries(obj: JsonObject): List<WeeklySummaryEntity> {
         return parseArray(obj.get("weeklySummaries")).mapNotNull { element ->
-            runCatching { gson.fromJson(element, WeeklySummaryEntity::class.java) }.getOrNull()
+            require(!element.isJsonNull) { "备份存在空条目" }
+            gson.fromJson(element, WeeklySummaryEntity::class.java)
         }
     }
 
     private fun parseAiChatMessages(obj: JsonObject): List<AiChatMessageEntity> {
         return parseArray(obj.get("aiChatMessages")).mapNotNull { element ->
-            runCatching { gson.fromJson(element, AiChatMessageEntity::class.java) }.getOrNull()
+            require(!element.isJsonNull) { "备份存在空条目" }
+            gson.fromJson(element, AiChatMessageEntity::class.java)
         }
     }
 
     private fun parseFoodTemplates(obj: JsonObject): List<FoodTemplateEntity> {
         return parseArray(obj.get("foodTemplates")).mapNotNull { element ->
-            runCatching { gson.fromJson(element, FoodTemplateEntity::class.java) }.getOrNull()
+            require(!element.isJsonNull) { "备份存在空条目" }
+            gson.fromJson(element, FoodTemplateEntity::class.java)
         }
     }
 
     private fun parseArray(element: com.google.gson.JsonElement?): JsonArray {
-        return if (element != null && element.isJsonArray) element.asJsonArray else JsonArray()
+        if (element == null || element.isJsonNull) return JsonArray()
+        require(element.isJsonArray) { "备份列表格式错误" }
+        return element.asJsonArray
     }
 
     private fun JsonObject.getSafeInt(key: String): Int? {
@@ -427,7 +479,7 @@ class BackupManager(
         file.name.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(100).ifBlank { "image.jpg" }
 
     private suspend fun getBackupPayload(): BackupPayload {
-        return withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) { database.withTransaction {
             val userProfile = userDao.getUserProfileSync()
             val dailyRecords = recordDao.getAllRecordsSync()
             val calorieItems = recordDao.getAllCalorieItemsSync()
@@ -499,46 +551,103 @@ class BackupManager(
                 ),
                 mappedImages
             )
-        }
+        } }
     }
 
-    private fun buildBackupZipBytes(payload: BackupPayload): ByteArray {
-        val output = ByteArrayOutputStream()
-        ZipOutputStream(output).use { zip ->
+    private class LimitedOutputStream(
+        private val delegate: OutputStream,
+        private val maxBytes: Long
+    ) : OutputStream() {
+        private var written = 0L
+
+        private fun account(count: Int) {
+            written += count
+            require(written <= maxBytes) { "备份文件过大" }
+        }
+
+        override fun write(value: Int) {
+            account(1)
+            delegate.write(value)
+        }
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            account(length)
+            delegate.write(buffer, offset, length)
+        }
+
+        override fun flush() = delegate.flush()
+
+        override fun close() = delegate.close()
+    }
+
+    private fun writeBackupZip(payload: BackupPayload, output: OutputStream) {
+        val jsonBytes = gson.toJson(payload.data).toByteArray(Charsets.UTF_8)
+        BackupFormatPolicy.validatePayload(jsonBytes.size.toLong(), payload.imageSources.map { it.first.length() })
+        ZipOutputStream(LimitedOutputStream(output, MAX_ARCHIVE_BYTES)).use { zip ->
             zip.putNextEntry(ZipEntry("backup.json"))
-            zip.write(gson.toJson(payload.data).toByteArray(Charsets.UTF_8))
+            zip.write(jsonBytes)
             zip.closeEntry()
 
             payload.imageSources.forEach { (file, entryName) ->
                 zip.putNextEntry(ZipEntry(entryName))
                 file.inputStream().use { input -> input.copyTo(zip) }
                 zip.closeEntry()
-                require(output.size().toLong() <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
             }
         }
-        return output.toByteArray().also {
-            require(it.size.toLong() <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
+    }
+
+    private fun createBackupZipTemp(payload: BackupPayload, prefix: String): File {
+        val temp = File.createTempFile(prefix, ".zip", backupDir)
+        return try {
+            FileOutputStream(temp).use { output -> writeBackupZip(payload, output) }
+            temp
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
+        }
+    }
+
+    private fun replaceFileAtomically(source: File, target: File): Boolean {
+        target.parentFile?.mkdirs()
+        return runCatching {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        }.recoverCatching {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }.isSuccess
+    }
+
+    private fun writeBackupZipAtomically(payload: BackupPayload, target: File, prefix: String): Boolean {
+        val temp = createBackupZipTemp(payload, prefix)
+        return try {
+            replaceFileAtomically(temp, target)
+        } finally {
+            temp.delete()
         }
     }
 
     suspend fun performAutoBackup(): Boolean {
-        return withContext(Dispatchers.IO) {
+        return operationMutex.withLock { withContext(Dispatchers.IO) {
             try {
                 val payload = getBackupPayload()
-                val zipBytes = buildBackupZipBytes(payload)
                 val file = File(backupDir, "auto_backup.zip")
-                FileOutputStream(file).use { it.write(zipBytes) }
-                val exported = exportBackupToDownloads(zipBytes)
+                if (!writeBackupZipAtomically(payload, file, "auto_backup_")) return@withContext false
+                val exported = exportBackupToDownloads(file)
                 if (!exported) file.setLastModified(0L) // Keep the local recovery copy but retry export on next launch.
                 exported
             } catch (e: Exception) {
-                e.printStackTrace()
+                if (e is CancellationException) throw e
+                lastError = e.localizedMessage ?: "备份操作失败"
                 false
             }
-        }
+        } }
     }
     
-    fun exportBackupToDownloads(zipBytes: ByteArray): Boolean {
+    fun exportBackupToDownloads(zipFile: File): Boolean {
         return try {
             // Fixed filename so auto-backups always overwrite the previous one
             val filename = "MeowFit_AutoBackup.zip"
@@ -547,68 +656,86 @@ class BackupManager(
                 val resolver = context.contentResolver
                 val relativePath = android.os.Environment.DIRECTORY_DOWNLOADS + "/MeowFit"
 
-                // Query existing auto-backup to overwrite instead of creating new
+                // Keep the previous good backup until a new MediaStore item is fully written.
                 val existingUri: android.net.Uri? = try {
                     resolver.query(
                         android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        arrayOf(android.provider.MediaStore.MediaColumns._ID),
-                        "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                        arrayOf(filename, relativePath),
+                        arrayOf(
+                            android.provider.MediaStore.MediaColumns._ID,
+                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH
+                        ),
+                        "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=?",
+                        arrayOf(filename),
                         null
                     )?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val id = cursor.getLong(0)
-                            android.content.ContentUris.withAppendedId(
-                                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, id
-                            )
-                        } else null
+                        val idIndex = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
+                        val pathIndex = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+                        var found: android.net.Uri? = null
+                        while (cursor.moveToNext() && found == null) {
+                            val storedPath = cursor.getString(pathIndex).orEmpty().trimEnd('/')
+                            if (storedPath == relativePath.trimEnd('/')) {
+                                found = android.content.ContentUris.withAppendedId(
+                                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                    cursor.getLong(idIndex)
+                                )
+                            }
+                        }
+                        found
                     }
                 } catch (_: Exception) { null }
 
-                val uri: android.net.Uri?
-                if (existingUri != null) {
-                    // Overwrite existing file
-                    uri = existingUri
-                    val contentValues = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-                    }
-                    resolver.update(uri, contentValues, null, null)
-                } else {
-                    // Create new entry
-                    val contentValues = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/zip")
-                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-                    }
-                    uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                val stagingName = "MeowFit_AutoBackup_staging_${UUID.randomUUID()}.zip"
+                val contentValues = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, stagingName)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                 }
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
 
                 val outputUri = uri ?: return false
                 val written = try {
                     resolver.openOutputStream(outputUri, "wt")?.use { os ->
-                        os.write(zipBytes)
+                        zipFile.inputStream().use { input -> input.copyTo(os) }
                     } != null
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     false
                 }
                 if (!written) {
-                    // 写入失败：删除仍处于 IS_PENDING=1 的条目，避免留下孤儿
+                    // Only the new staging item is removed; the previous backup is untouched.
                     runCatching { resolver.delete(outputUri, null, null) }
                     return false
                 }
                 val finishValues = android.content.ContentValues().apply {
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-                resolver.update(outputUri, finishValues, null, null)
+                if (resolver.update(outputUri, finishValues, null, null) <= 0) {
+                    runCatching { resolver.delete(outputUri, null, null) }
+                    return false
+                }
+
+                // A valid new copy is now visible. Only then remove the old copy and claim the stable name.
+                existingUri?.let { oldUri -> runCatching { resolver.delete(oldUri, null, null) } }
+                val renameValues = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                }
+                resolver.update(outputUri, renameValues, null, null) > 0
             } else {
                 val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                 val appDir = File(downloadsDir, "MeowFit")
                 if (!appDir.exists()) appDir.mkdirs()
                 val file = File(appDir, filename)
-                FileOutputStream(file).use { it.write(zipBytes) }
+                val staging = File(appDir, ".${filename}.${UUID.randomUUID()}.tmp")
+                try {
+                    zipFile.inputStream().use { input ->
+                        FileOutputStream(staging).use { output -> input.copyTo(output) }
+                    }
+                    if (!replaceFileAtomically(staging, file)) return false
+                } finally {
+                    staging.delete()
+                }
+                true
             }
-            true
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -616,41 +743,90 @@ class BackupManager(
     }
 
     suspend fun performManualBackup(targetUri: Uri): Boolean {
-        return withContext(Dispatchers.IO) {
+        return operationMutex.withLock { withContext(Dispatchers.IO) {
             try {
                 val payload = getBackupPayload()
-                val zipBytes = buildBackupZipBytes(payload)
-                // "wt" 模式截断目标文件，防止旧文件更长时残留尾部字节
-                val outputStream = context.contentResolver.openOutputStream(targetUri, "wt") ?: return@withContext false
-                outputStream.use {
-                    outputStream.write(zipBytes)
+                val temp = createBackupZipTemp(payload, "manual_backup_")
+                try {
+                    // The archive is complete before the user-selected target is opened.
+                    val outputStream = context.contentResolver.openOutputStream(targetUri, "wt") ?: return@withContext false
+                    outputStream.use { output ->
+                        temp.inputStream().use { input -> input.copyTo(output) }
+                    }
+                } finally {
+                    temp.delete()
                 }
                 true
             } catch (e: Exception) {
-                e.printStackTrace()
+                if (e is CancellationException) throw e
+                lastError = e.localizedMessage ?: "备份操作失败"
                 false
             }
+        } }
+    }
+
+    private data class RestoreReplacement(
+        val target: File,
+        val previous: File?
+    )
+
+    private inner class CommittedRestoreFiles(
+        private val replacements: List<RestoreReplacement>,
+        private val tmpDirs: List<File>
+    ) {
+        fun finalizeCommit() {
+            replacements.forEach { replacement -> runCatching { replacement.previous?.delete() } }
+            tmpDirs.forEach { runCatching { it.deleteRecursively() } }
+        }
+
+        fun rollback() {
+            replacements.asReversed().forEach { replacement ->
+                runCatching {
+                    replacement.target.delete()
+                    replacement.previous?.let { previous ->
+                        check(replaceFileAtomically(previous, replacement.target)) {
+                            "无法回滚恢复文件：${replacement.target.name}"
+                        }
+                    }
+                }.onFailure { it.printStackTrace() }
+            }
+            tmpDirs.forEach { runCatching { it.deleteRecursively() } }
         }
     }
 
-    /** 恢复过程中待落盘的图片/图标文件：事务成功前都留在 restore_tmp 临时目录。 */
-    private data class PendingRestoreFiles(
+    /** 图片先写入临时目录；正式替换时保留旧文件，以便数据库事务失败后回滚。 */
+    private inner class PendingRestoreFiles(
         val moves: List<Pair<File, File>>, // 临时文件 -> 正式文件
         val tmpDirs: List<File>
     ) {
-        /** 事务成功后调用：同分区 rename 是原子的，rename 失败退化为复制。 */
-        fun commit() {
-            moves.forEach { (tmp, target) ->
-                runCatching {
-                    if (!tmp.exists()) return@forEach
-                    if (target.exists()) target.delete()
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
+        fun commit(): CommittedRestoreFiles {
+            val committed = mutableListOf<RestoreReplacement>()
+            try {
+                moves.forEach { (tmp, target) ->
+                    check(tmp.exists() && tmp.isFile) { "恢复临时文件不存在：${tmp.name}" }
+                    target.parentFile?.mkdirs()
+
+                    val previous = if (target.exists()) {
+                        File(target.parentFile, ".${target.name}.${UUID.randomUUID()}.restore_previous").also { backup ->
+                            check(replaceFileAtomically(target, backup)) {
+                                "无法暂存旧文件：${target.name}"
+                            }
+                        }
+                    } else {
+                        null
                     }
+
+                    if (!replaceFileAtomically(tmp, target)) {
+                        previous?.let { replaceFileAtomically(it, target) }
+                        error("无法提交恢复文件：${target.name}")
+                    }
+                    committed += RestoreReplacement(target, previous)
                 }
+                return CommittedRestoreFiles(committed, tmpDirs)
+            } catch (error: Exception) {
+                CommittedRestoreFiles(committed, tmpDirs).rollback()
+                throw error
             }
-            tmpDirs.forEach { it.deleteRecursively() }
         }
 
         /** 事务失败时调用：删除临时目录，避免孤儿文件。 */
@@ -665,32 +841,46 @@ class BackupManager(
     )
 
     suspend fun restoreFromUri(uri: Uri): Boolean {
-        return withContext(Dispatchers.IO) {
+        return operationMutex.withLock { withContext(Dispatchers.IO) {
             var pendingRestoreFiles: PendingRestoreFiles? = null
+            var committedRestoreFiles: CommittedRestoreFiles? = null
             try {
                 // 恢复前留一份当前状态；即使这一步失败，数据库事务仍会保护原数据。
                 try {
-                    val recoveryBytes = buildBackupZipBytes(getBackupPayload())
-                    FileOutputStream(File(backupDir, "recovery_before_restore.zip")).use { it.write(recoveryBytes) }
-                } catch (_: Exception) {
+                    writeBackupZipAtomically(
+                        getBackupPayload(),
+                        File(backupDir, "recovery_before_restore.zip"),
+                        "recovery_before_restore_"
+                    )
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
                     // Continue: restore itself remains transactional.
                 }
 
                 val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext false
                 val zipBytes = inputStream.use { readAllLimited(it, MAX_ARCHIVE_BYTES) }
-                val restored = readBackupDataFromZip(zipBytes)
+                val restored = if (BackupFormatPolicy.isZip(zipBytes)) readBackupDataFromZip(zipBytes)
+                    else RestoredBackup(sanitizeBackupData(parseBackupDataSafely(BackupFormatPolicy.decodeJson(zipBytes))).let { legacy ->
+                        legacy.copy(calorieItems = legacy.calorieItems.map { it.copy(imageUrl = null) },
+                            aiChatMessages = legacy.aiChatMessages.map { it.copy(imageUrl = null) })
+                    }, PendingRestoreFiles(emptyList(), emptyList()))
                 pendingRestoreFiles = restored.pendingFiles
-                restoreData(restored.data)
-                // 数据库事务成功后才把图片/图标从临时目录原子移动到正式位置
-                restored.pendingFiles.commit()
-                pendingRestoreFiles = null
+                withContext(NonCancellable) {
+                    committedRestoreFiles = pendingRestoreFiles!!.commit()
+                    pendingRestoreFiles = null
+                    restoreData(restored.data)
+                    committedRestoreFiles!!.finalizeCommit()
+                    committedRestoreFiles = null
+                }
                 true
             } catch (e: Exception) {
-                e.printStackTrace()
+                lastError = e.localizedMessage ?: "恢复失败"
+                committedRestoreFiles?.rollback()
                 pendingRestoreFiles?.cleanup()
+                if (e is CancellationException) throw e
                 false
             }
-        }
+        } }
     }
 
     private fun readAllLimited(input: InputStream, maxBytes: Long): ByteArray {
@@ -726,11 +916,13 @@ class BackupManager(
         var customIconBytes: ByteArray? = null
         val imageEntries = linkedMapOf<String, ByteArray>()
         var totalExtracted = 0L
+        val entryNames = mutableSetOf<String>()
 
         ZipInputStream(zipBytes.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
+                    require(entryNames.add(entry.name)) { "备份中存在重复文件" }
                     if (entry.name == "backup.json") {
                         val bytes = readZipEntryLimited(zip, MAX_JSON_BYTES)
                         backupJson = bytes.toString(Charsets.UTF_8)
@@ -743,6 +935,8 @@ class BackupManager(
                         val bytes = readZipEntryLimited(zip, MAX_IMAGE_BYTES)
                         imageEntries[entry.name] = bytes
                         totalExtracted += bytes.size
+                    } else {
+                        totalExtracted += readZipEntryLimited(zip, MAX_ARCHIVE_BYTES - totalExtracted).size
                     }
                     require(totalExtracted <= MAX_ARCHIVE_BYTES) { "备份解压内容过大" }
                 }
@@ -751,26 +945,27 @@ class BackupManager(
             }
         }
 
-        val parsed = parseBackupDataSafely(backupJson)
+        val parsed = sanitizeBackupData(parseBackupDataSafely(backupJson))
         val imageDir = ImageStorageUtils.getImageDir(context)
         val chatDir = AppImageStore.chatDirectory(context)
         val iconFile = IconManager.getCustomIconFile(context)
 
         // 文件先写入同目录下的 restore_tmp 临时目录，DB 事务成功后再原子移动
-        val imageTmpDir = File(imageDir, "restore_tmp")
-        val chatTmpDir = File(chatDir, "restore_tmp")
-        val iconTmpDir = File(iconFile.parentFile ?: context.filesDir, "restore_tmp")
+        val restoreId = "restore_${UUID.randomUUID()}"
+        val imageTmpDir = File(imageDir, restoreId)
+        val chatTmpDir = File(chatDir, restoreId)
+        val iconTmpDir = File(iconFile.parentFile ?: context.filesDir, restoreId)
         val tmpDirs = listOf(imageTmpDir, chatTmpDir, iconTmpDir)
-        tmpDirs.forEach {
-            it.deleteRecursively()
-            it.mkdirs()
-        }
+        tmpDirs.forEach { check(it.mkdirs()) { "无法创建恢复临时目录" } }
+        try {
         val moves = mutableListOf<Pair<File, File>>()
+        val restoredPaths = mutableMapOf<String, String>()
 
         // 写入临时文件，返回正式位置的绝对路径（存库用），并登记待移动映射
         fun restoreEntry(entryName: String, targetDir: File, tmpDir: File): String? {
-            val bytes = imageEntries[entryName] ?: return null
-            val filename = entryName.substringAfterLast('/')
+            val bytes = imageEntries[entryName] ?: error("备份缺少图片：$entryName")
+            restoredPaths[entryName]?.let { return it }
+            val filename = "${UUID.randomUUID()}_${entryName.substringAfterLast('/')}"
             if (filename.isBlank()) return null
             val tmpTarget = File(tmpDir, filename)
             val target = File(targetDir, filename)
@@ -780,7 +975,7 @@ class BackupManager(
             require(target.canonicalPath.startsWith(canonicalParent)) { "非法图片路径" }
             FileOutputStream(tmpTarget).use { it.write(bytes) }
             moves += tmpTarget to target
-            return target.absolutePath
+            return target.absolutePath.also { restoredPaths[entryName] = it }
         }
 
         val restoredItems = parsed.calorieItems.map { item ->
@@ -818,12 +1013,17 @@ class BackupManager(
             parsed.copy(calorieItems = restoredItems, aiChatMessages = restoredMessages),
             PendingRestoreFiles(moves, tmpDirs)
         )
+        } catch (error: Exception) {
+            tmpDirs.forEach { it.deleteRecursively() }
+            throw error
+        }
     }
 
     private suspend fun restoreData(backupData: BackupData) {
         val sanitized = sanitizeBackupData(backupData)
         database.withTransaction {
             sanitized.userProfile?.let { profile ->
+                recordDao.freezeLegacyMedicationSnapshots(MedicationPolicy.encode(userDao.getUserProfileSync()?.medicationCatalog().orEmpty()))
                 userDao.insertUserProfile(profile.toEntity(userDao.getUserProfileSync()))
             }
 
@@ -836,7 +1036,7 @@ class BackupManager(
                     recordDao.updateWeightValue(record.date, record.weight)
                     recordDao.updateWaterValue(record.date, record.totalWater)
                     recordDao.updateSleepValue(record.date, record.sleepDuration)
-                    recordDao.updateMedicationTakenValue(record.date, record.medicationTaken)
+                    recordDao.updateMedicationState(record.date, record.medicationTaken, record.medicationSnapshot)
                 }
             }
 
@@ -860,9 +1060,12 @@ class BackupManager(
 
         val aiPrefs = context.getSharedPreferences("ai_prefs", android.content.Context.MODE_PRIVATE)
         val editor = aiPrefs.edit()
-        sanitized.customChatPrompt?.let { editor.putString("custom_chat_prompt", it) }
-        sanitized.customImagePrompt?.let { editor.putString("custom_image_prompt", it) }
-        sanitized.customAnalysisPrompt?.let { editor.putString("custom_analysis_prompt", it) }
+        mapOf("custom_chat_prompt" to sanitized.customChatPrompt,
+            "custom_image_prompt" to sanitized.customImagePrompt,
+            "custom_analysis_prompt" to sanitized.customAnalysisPrompt).forEach { (key, value) ->
+            if (value != null) editor.putString(key, value)
+            else if (sanitized.version >= 6) editor.remove(key)
+        }
         editor.apply()
     }
 
@@ -903,8 +1106,10 @@ class BackupManager(
         return success
     }
 
-    suspend fun clearAllCacheFiles(): Boolean {
-        return withContext(Dispatchers.IO) {
+    suspend fun clearAllDataAndCache(): Boolean {
+        return operationMutex.withLock { withContext(Dispatchers.IO) {
+            database.clearAllTables()
+            val chatCleared = clearDirectoryContents(AppImageStore.chatDirectory(context))
             val imageDir = ImageStorageUtils.getImageDir(context)
             val cacheDir = context.cacheDir
             val externalCacheDir = context.externalCacheDir
@@ -912,7 +1117,7 @@ class BackupManager(
             val imageCleared = clearDirectoryContents(imageDir)
             val cacheCleared = clearDirectoryContents(cacheDir)
             val externalCacheCleared = externalCacheDir?.let { clearDirectoryContents(it) } ?: true
-            backupCleared && imageCleared && cacheCleared && externalCacheCleared
-        }
+            backupCleared && imageCleared && chatCleared && cacheCleared && externalCacheCleared
+        } }
     }
 }

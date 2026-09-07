@@ -10,8 +10,10 @@ import com.example.calorietracker.data.DailyRecordEntity
 import com.example.calorietracker.data.FoodTemplateEntity
 import com.example.calorietracker.data.RecordItemDraft
 import com.example.calorietracker.data.UserProfileEntity
+import com.example.calorietracker.data.medicationPresentation
 import com.example.calorietracker.util.CalorieUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -23,11 +25,17 @@ import com.example.calorietracker.data.update.ReleaseInfo
 data class MedicationReminderState(
     val show: Boolean = false,
     val medicationNames: List<String> = emptyList(),
-    val medicationIndices: List<Int> = emptyList()
+    val date: String = "",
+    val medicationIds: Set<String> = emptySet()
 )
 
 class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
 
+    private val errorEvents = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val errors = errorEvents.receiveAsFlow()
+    private val writeErrorHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+        errorEvents.trySend(error.localizedMessage ?: "操作失败，请重试")
+    }
     private val updateManager = UpdateManager()
     private val _updateStatus = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
     val updateStatus: StateFlow<UpdateStatus> = _updateStatus.asStateFlow()
@@ -84,7 +92,7 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
     }
 
     fun saveProfile(profile: UserProfileEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.saveUserProfile(profile)
         }
     }
@@ -123,123 +131,145 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
 
     fun addRecordItems(drafts: List<RecordItemDraft>, targetDate: String? = null) {
         if (drafts.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
+            saveRecordItems(drafts, targetDate).getOrThrow()
+        }
+    }
+
+    suspend fun saveRecordItems(
+        drafts: List<RecordItemDraft>,
+        targetDate: String? = null
+    ): Result<Unit> {
+        if (drafts.isEmpty()) return Result.success(Unit)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { try {
             val date = targetDate ?: _selectedDate.value
-            val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date())
-            val createdAt = java.time.Instant.now().toString()
-            val items = drafts.map { draft ->
-                CalorieItemEntity(
-                    id = CalorieUtils.generateId(),
-                    date = date,
-                    type = draft.type,
-                    name = draft.name,
-                    calories = draft.calories,
-                    carbs = draft.carbs,
-                    protein = draft.protein,
-                    fat = draft.fat,
-                    time = draft.time.ifEmpty { nowTime },
-                    mealCategory = draft.mealCategory,
-                    imageUrl = draft.imageUrl,
-                    notes = draft.notes,
-                    nutritionReferenceAmount = draft.nutritionReferenceAmount,
-                    nutritionActualAmount = draft.nutritionActualAmount,
-                    nutritionAmountUnit = draft.nutritionAmountUnit,
-                    nutritionReferenceEnergy = draft.nutritionReferenceEnergy,
-                    nutritionEnergyUnit = draft.nutritionEnergyUnit,
-                    nutritionReferenceCarbs = draft.nutritionReferenceCarbs,
-                    nutritionReferenceProtein = draft.nutritionReferenceProtein,
-                    nutritionReferenceFat = draft.nutritionReferenceFat,
-                    createdAt = createdAt
-                )
-            }
-            repository.addRecordItems(items)
+            repository.addRecordItems(buildRecordItems(drafts, date))
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        } }
+    }
+
+    private fun buildRecordItems(drafts: List<RecordItemDraft>, date: String): List<CalorieItemEntity> {
+        val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val createdAt = java.time.Instant.now().toString()
+        return drafts.map { draft ->
+            CalorieItemEntity(
+                id = CalorieUtils.generateId(),
+                date = date,
+                type = draft.type,
+                name = draft.name,
+                calories = draft.calories,
+                carbs = draft.carbs,
+                protein = draft.protein,
+                fat = draft.fat,
+                time = draft.time.ifEmpty { nowTime },
+                mealCategory = draft.mealCategory,
+                imageUrl = draft.imageUrl,
+                notes = draft.notes,
+                nutritionReferenceAmount = draft.nutritionReferenceAmount,
+                nutritionActualAmount = draft.nutritionActualAmount,
+                nutritionAmountUnit = draft.nutritionAmountUnit,
+                nutritionReferenceEnergy = draft.nutritionReferenceEnergy,
+                nutritionEnergyUnit = draft.nutritionEnergyUnit,
+                nutritionReferenceCarbs = draft.nutritionReferenceCarbs,
+                nutritionReferenceProtein = draft.nutritionReferenceProtein,
+                nutritionReferenceFat = draft.nutritionReferenceFat,
+                createdAt = createdAt
+            )
         }
     }
 
     fun saveFoodTemplate(template: FoodTemplateEntity) {
-        viewModelScope.launch { repository.saveFoodTemplate(template) }
+        viewModelScope.launch(writeErrorHandler) { repository.saveFoodTemplate(template) }
     }
 
     fun deleteFoodTemplate(template: FoodTemplateEntity) {
-        viewModelScope.launch { repository.deleteFoodTemplate(template) }
+        viewModelScope.launch(writeErrorHandler) { repository.deleteFoodTemplate(template) }
     }
 
-    fun updateRecordItem(item: CalorieItemEntity) {
-        viewModelScope.launch {
-            repository.updateItem(item)
+    suspend fun updateRecordItem(item: CalorieItemEntity): Result<Unit> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            try { repository.updateItem(item); Result.success(Unit) }
+            catch (error: Exception) { Result.failure(error) }
         }
-    }
 
     fun deleteItem(item: CalorieItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.deleteItem(item)
         }
     }
 
     fun updateWeight(weight: Float, targetDate: String? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             val w = if (weight <= 0f) null else weight
             repository.updateWeight(targetDate ?: _selectedDate.value, w)
         }
     }
 
     fun updateExcludedExercises(exercises: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateExcludedExercises(exercises)
         }
     }
 
     fun updateShowMacros(show: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateShowMacros(show)
         }
     }
 
+    fun updateSleepGoal(value: Float) {
+        viewModelScope.launch(writeErrorHandler) { repository.updateSleepGoal(value) }
+    }
+
     fun updateTodayThemeIndex(index: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateTodayThemeIndex(index)
         }
     }
 
     fun updateWeekStartDay(weekStartDay: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateWeekStartDay(weekStartDay)
         }
     }
 
     fun updateWater(amount: Int, targetDate: String? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateWater(targetDate ?: _selectedDate.value, amount)
         }
     }
 
     fun updateSleep(duration: Int, targetDate: String? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateSleep(targetDate ?: _selectedDate.value, duration)
         }
     }
 
     fun updateMedicationEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateMedicationEnabled(enabled)
         }
     }
 
     fun updateMedications(medications: String, medicationTimes: String = "") {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateMedications(medications, medicationTimes)
         }
     }
 
     fun updateMedicationTaken(date: String, taken: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             repository.updateMedicationTaken(date, taken)
         }
     }
 
     fun checkForUpdate(currentVersion: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             _updateStatus.value = UpdateStatus.Checking
             _updateStatus.value = updateManager.checkForUpdate(currentVersion)
         }
@@ -250,9 +280,9 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
     }
 
     fun checkMedicationReminder() {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             try {
-                val profile = userProfile.first() ?: return@launch
+                val profile = repository.userProfile.first() ?: return@launch
                 if (!profile.medicationEnabled || profile.medications.isBlank()) return@launch
                 
                 val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
@@ -260,9 +290,8 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
                 
                 val today = CalorieUtils.getTodayString()
                 val record = repository.getDailyRecord(today).first()
-                val takenStr = record?.medicationTaken ?: ""
-                val taken = if (takenStr.isBlank()) List(meds.size) { "0" }
-                            else takenStr.split(",").map { it.trim() }
+                val medicationState = medicationPresentation(profile, record, today)
+                val taken = medicationState.taken.map { if (it) "1" else "0" }
                 
                 val now = java.util.Calendar.getInstance()
                 val currentHour = now.get(java.util.Calendar.HOUR_OF_DAY)
@@ -293,11 +322,13 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
                     _medicationReminder.value = MedicationReminderState(
                         show = true,
                         medicationNames = overdueNames,
-                        medicationIndices = overdueIndices
+                        date = today,
+                        medicationIds = overdueIndices.map { medicationState.medicines[it].id }.toSet()
                     )
                 }
-            } catch (_: Exception) {
-                // Silently fail
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                errorEvents.trySend(error.localizedMessage ?: "服药记录操作失败")
             }
         }
     }
@@ -306,28 +337,23 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
         _medicationReminder.value = MedicationReminderState()
     }
 
-    fun markMedicationsTaken(date: String, indices: List<Int>) {
-        viewModelScope.launch {
+    fun markMedicationsTaken() {
+        val reminder = _medicationReminder.value
+        if (reminder.date.isBlank()) return
+        val reminderIds = reminder.medicationIds
+        viewModelScope.launch(writeErrorHandler) {
             try {
-                val profile = userProfile.first() ?: return@launch
-                val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                val record = repository.getDailyRecord(date).first()
-                val currentTaken = record?.medicationTaken?.split(",")?.map { it.trim() }?.toMutableList()
-                    ?: MutableList(meds.size) { "0" }
-                while (currentTaken.size < meds.size) currentTaken.add("0")
-                for (idx in indices) {
-                    if (idx < currentTaken.size) currentTaken[idx] = "1"
-                }
-                repository.updateMedicationTaken(date, currentTaken.joinToString(","))
+                repository.markMedicationsTaken(reminder.date, reminderIds)
                 _medicationReminder.value = MedicationReminderState()
-            } catch (_: Exception) {
-                // Silently fail
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                errorEvents.trySend(error.localizedMessage ?: "服药记录操作失败")
             }
         }
     }
 
     fun checkAutoUpdate(context: Context, currentVersion: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(writeErrorHandler) {
             try {
                 val prefs = context.getSharedPreferences("update_prefs", Context.MODE_PRIVATE)
                 val lastDismissed = prefs.getString("last_dismissed_version", "") ?: ""

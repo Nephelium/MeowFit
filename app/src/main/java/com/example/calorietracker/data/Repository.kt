@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.example.calorietracker.util.CalorieUtils
 import com.example.calorietracker.util.ImageStorageUtils
+import com.example.calorietracker.domain.MedicationPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlin.math.roundToInt
@@ -51,12 +52,22 @@ class CalorieRepository(
     fun getAllFoodTemplates(): Flow<List<FoodTemplateEntity>> = foodTemplateDao.getAllTemplates()
 
     suspend fun saveUserProfile(profile: UserProfileEntity) {
-        if (profile.id == 1) { // Ensure singleton ID
-             // Check if exists to decide update or insert, but REPLACE strategy handles it
-             userDao.insertUserProfile(profile)
-        } else {
-             userDao.insertUserProfile(profile.copy(id = 1))
+        database.withTransaction {
+            val existing = userDao.getUserProfileSync()
+            val updated = existing?.copy(
+                name = profile.name, gender = profile.gender, age = profile.age,
+                birthDate = profile.birthDate, height = profile.height, weight = profile.weight,
+                targetWeight = profile.targetWeight, activityLevel = profile.activityLevel,
+                goal = profile.goal, dailyCalorieTarget = profile.dailyCalorieTarget
+            ) ?: profile.copy(id = 1, medicationIds = profile.medicationCatalog().joinToString(",") { it.id })
+            userDao.insertUserProfile(updated)
         }
+    }
+
+    private fun validateRecord(item: CalorieItemEntity) {
+        require(item.name.isNotBlank() && item.type in setOf("food", "exercise")) { "记录名称或类型无效" }
+        java.time.LocalDate.parse(item.date)
+        require(listOf(item.calories, item.carbs, item.protein, item.fat).all { it.isFinite() && it >= 0.0 }) { "热量和营养数值应为非负有限数值" }
     }
 
     suspend fun addRecordItem(item: CalorieItemEntity) {
@@ -65,6 +76,7 @@ class CalorieRepository(
 
     suspend fun addRecordItems(items: List<CalorieItemEntity>) {
         if (items.isEmpty()) return
+        items.forEach(::validateRecord)
         database.withTransaction {
             val dates = items.map { it.date }.toSet()
             dates.forEach { date -> ensureDailyRecord(date) }
@@ -74,6 +86,7 @@ class CalorieRepository(
     }
 
     suspend fun updateItem(item: CalorieItemEntity) {
+        validateRecord(item)
         var oldImageToDelete: String? = null
         database.withTransaction {
             val previous = recordDao.getItemById(item.id)
@@ -137,52 +150,61 @@ class CalorieRepository(
     }
 
     suspend fun updateExcludedExercises(exercises: String) {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(excludedExercises = exercises))
-        }
+        userDao.updateExcludedExercises(exercises)
     }
 
     suspend fun updateShowMacros(show: Boolean) {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(showMacros = show))
-        }
+        userDao.updateShowMacros(show)
+    }
+
+    suspend fun updateSleepGoal(value: Float) {
+        require(value.isFinite() && value > 0f && value <= 24f) { "睡眠目标应在 0 到 24 小时之间" }
+        userDao.updateSleepGoal(value)
     }
 
     suspend fun updateTodayThemeIndex(index: Int) {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(selectedTodayThemeIndex = index, hasSelectedTodayTheme = true))
-        }
+        userDao.updateTodayTheme(index)
     }
 
     suspend fun updateMedicationEnabled(enabled: Boolean) {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(medicationEnabled = enabled))
-        }
+        userDao.updateMedicationEnabled(enabled)
     }
 
     suspend fun updateMedications(medications: String, medicationTimes: String = "") {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(medications = medications, medicationTimes = medicationTimes))
+        database.withTransaction {
+            val old = userDao.getUserProfileSync()?.medicationCatalog().orEmpty()
+            recordDao.freezeLegacyMedicationSnapshots(MedicationPolicy.encode(old))
+            val updated = MedicationPolicy.reconcile(old, medications, medicationTimes)
+            userDao.updateMedicationCatalog(updated.joinToString(",") { it.name }, updated.joinToString(",") { it.time }, updated.joinToString(",") { it.id })
         }
     }
 
     suspend fun updateMedicationTaken(date: String, taken: String) {
         database.withTransaction {
             ensureDailyRecord(date)
-            recordDao.updateMedicationTakenValue(date, taken)
+            val profile = userDao.getUserProfileSync()
+            val record = recordDao.getDailyRecordSync(date)
+            val display = medicationPresentation(profile, record, date).medicines
+            val snapshot = MedicationPolicy.decode(record?.medicationSnapshot)
+            val (merged, flags) = MedicationPolicy.mergeTaken(snapshot, record?.medicationTaken.orEmpty(), display, taken.split(',').map { it == "1" })
+            recordDao.updateMedicationState(date, flags, MedicationPolicy.encode(merged))
+        }
+    }
+
+    suspend fun markMedicationsTaken(date: String, ids: Set<String>) {
+        database.withTransaction {
+            ensureDailyRecord(date)
+            val profile = userDao.getUserProfileSync()
+            val record = recordDao.getDailyRecordSync(date)
+            val state = medicationPresentation(profile, record, date)
+            val flags = state.medicines.mapIndexed { i, medicine -> state.taken[i] || medicine.id in ids }
+            val (merged, taken) = MedicationPolicy.mergeTaken(MedicationPolicy.decode(record?.medicationSnapshot), record?.medicationTaken.orEmpty(), state.medicines, flags)
+            recordDao.updateMedicationState(date, taken, MedicationPolicy.encode(merged))
         }
     }
 
     suspend fun updateWeekStartDay(weekStartDay: Int) {
-        val profile = userDao.getUserProfile().firstOrNull()
-        if (profile != null) {
-            userDao.insertUserProfile(profile.copy(weekStartDay = weekStartDay))
-        }
+        userDao.updateWeekStartDay(weekStartDay)
     }
 
     suspend fun searchRecentItemsByTypeAndPrefix(type: String, prefix: String, limit: Int = 8): List<CalorieItemEntity> {
@@ -224,7 +246,12 @@ class CalorieRepository(
     }
 
     private suspend fun ensureDailyRecord(date: String) {
-        recordDao.insertDailyRecord(DailyRecordEntity(date = date))
+        val catalog = userDao.getUserProfileSync()?.medicationCatalog().orEmpty()
+        recordDao.insertDailyRecord(DailyRecordEntity(date = date, medicationSnapshot = MedicationPolicy.encode(catalog)))
+        val record = recordDao.getDailyRecordSync(date)
+        if (record != null && record.medicationSnapshot.isBlank()) {
+            recordDao.updateMedicationState(date, record.medicationTaken, MedicationPolicy.encode(catalog))
+        }
     }
 
     private suspend fun updateDailyTotalsInTransaction(date: String) {

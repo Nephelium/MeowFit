@@ -13,7 +13,8 @@
 - `app/src/main/java/com/example/calorietracker/ui/components/`：可复用像素风组件、图标和像素猫。
 - `app/src/main/java/com/example/calorietracker/ui/screens/`：页面组合，不直接访问 DAO 或自行创建网络服务。
 - `app/src/test/`：纯 Kotlin 单元测试；`app/src/androidTest/`：Room 迁移、备份和截图类测试。
-- `docs/plans/`：已经确认的设计和实施计划。
+- `docs/plans/`：已经确认的设计、生成提示词、实施计划与验证记录。
+- `scripts/`：项目内验证入口；不得修改系统环境或隐式选择连接的真机。
 
 ## 数据兼容红线
 
@@ -43,11 +44,19 @@
 
 ## 验证命令
 
-在项目根目录使用 PowerShell：
+从项目根目录使用现有 Gradle 8.5 与 JDK 17+，先设置 JAVA_HOME；本仓库暂未附带 gradlew.bat。
 
 ```powershell
-.\gradlew.bat testDebugUnitTest
-.\gradlew.bat assembleDebug
+& $Gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
 ```
 
-涉及 Room 迁移或 Android 资源时，再在 Android Studio 运行 `connectedDebugAndroidTest`。不得通过注释错误或添加绕过标记使验证假通过。
+若 Windows 中文路径触发 Gradle 测试工作进程 ClassNotFoundException，使用相同编译产物与依赖的直接 JUnit 入口：
+
+```powershell
+./scripts/Test-Local.ps1 -Gradle $Gradle -JavaHome $env:JAVA_HOME
+./scripts/Test-Device.ps1 -Serial $EmulatorSerial -Sdk $env:ANDROID_HOME
+```
+
+设备脚本会安装当前 APK 与测试 APK，只能显式传入已确认的测试设备序列号。通常也可运行 connectedDebugAndroidTest；如果 UTP gRPC 启动失败，设备脚本直接调用 AndroidJUnitRunner 并检查实际测试结论，不以 adb 的进程退出码代替测试结果。
+
+涉及 Room 迁移必须保留导出 schema 并执行设备测试；UI 调整需查看浅色、深色截图。AGENTS.md 为规范文件，AGENT.md 保留作为旧工具的兼容副本。

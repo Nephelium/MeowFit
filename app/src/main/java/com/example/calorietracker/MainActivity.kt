@@ -40,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -76,12 +75,8 @@ import com.example.calorietracker.ui.theme.CalendarDisplayPreferences
 import com.example.calorietracker.domain.CalendarMetricId
 import com.example.calorietracker.ui.AiViewModel
 import com.example.calorietracker.ui.components.PixelBackdrop
-import com.example.calorietracker.util.IconManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.example.calorietracker.util.LauncherIconManager
+import android.widget.Toast
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,6 +196,12 @@ fun MainApp(
         )
     }
     val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.errors.collect { message ->
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
 
     // Auto-update check on startup (only when online)
     val currentVersion = BuildConfig.VERSION_NAME
@@ -421,7 +422,7 @@ fun MainApp(
                         MedicationReminderDialog(
                             medicationNames = medReminder.medicationNames,
                             onTakeAll = {
-                                viewModel.markMedicationsTaken(selectedDate, medReminder.medicationIndices)
+                                viewModel.markMedicationsTaken()
                             },
                             onDismiss = { viewModel.dismissMedicationReminder() },
                             containerColor = navCardColor,
@@ -540,21 +541,8 @@ fun MainApp(
                 val allItems by viewModel.allCalorieItems.collectAsState()
                 val updateStatus by viewModel.updateStatus.collectAsState()
                 val context = LocalContext.current
-                val iconScope = rememberCoroutineScope()
-                var iconVersion by remember { mutableStateOf(0L) }
-                val hasCustomIcon = remember(iconVersion) { IconManager.hasCustomIcon(context) }
-
-                val imagePicker = rememberLauncherForActivityResult(
-                    ActivityResultContracts.GetContent()
-                ) { uri ->
-                    if (uri != null) {
-                        iconScope.launch {
-                            val saved = withContext(Dispatchers.IO) {
-                                IconManager.saveCustomIcon(context, uri)
-                            }
-                            if (saved) iconVersion++
-                        }
-                    }
+                var selectedLauncherIcon by remember {
+                    mutableStateOf(LauncherIconManager.currentIcon(context))
                 }
 
                 Box(
@@ -571,9 +559,7 @@ fun MainApp(
                         onAiSettings = { navController.navigate("ai_settings") },
                         onSystemPromptSettings = { navController.navigate("system_prompt_settings") },
                         onUpdateSleepGoal = { goal ->
-                            userProfile?.let {
-                                viewModel.saveProfile(it.copy(sleepGoal = goal))
-                            }
+                            viewModel.updateSleepGoal(goal)
                         },
                         onUpdateExcludedExercises = { viewModel.updateExcludedExercises(it) },
                         onUpdateShowMacros = { viewModel.updateShowMacros(it) },
@@ -583,12 +569,20 @@ fun MainApp(
                         onUpdateMedications = { meds, times -> viewModel.updateMedications(meds, times) },
                         onCheckUpdate = { currentVersion -> viewModel.checkForUpdate(currentVersion) },
                         onDismissUpdateDialog = { viewModel.resetUpdateStatus() },
-                        onPickAppIcon = { imagePicker.launch("image/*") },
-                        onResetAppIcon = {
-                            IconManager.deleteCustomIcon(context)
-                            iconVersion++
+                        selectedLauncherIcon = selectedLauncherIcon,
+                        onLauncherIconSelected = { icon ->
+                            val result = LauncherIconManager.selectIcon(context, icon)
+                            if (result.isSuccess) {
+                                selectedLauncherIcon = icon
+                                Toast.makeText(context, "已切换为${icon.displayName}", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "图标切换失败：${result.exceptionOrNull()?.localizedMessage ?: "未知错误"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
-                        hasCustomIcon = hasCustomIcon,
                         fontMode = fontMode,
                         onFontModeChange = onFontModeChange,
                         visibleCalendarMetricIds = visibleCalendarMetricIds,
@@ -641,7 +635,7 @@ fun MainApp(
                     onSaveFoodTemplate = viewModel::saveFoodTemplate,
                     onDeleteFoodTemplate = viewModel::deleteFoodTemplate,
                     onSave = { items ->
-                        viewModel.addRecordItems(
+                        viewModel.saveRecordItems(
                             drafts = items.map { item ->
                                 com.example.calorietracker.data.RecordItemDraft(
                                 type = item.type,
@@ -665,8 +659,7 @@ fun MainApp(
                                 )
                             },
                             targetDate = date ?: com.example.calorietracker.util.CalorieUtils.getTodayString()
-                            )
-                        navController.popBackStack()
+                        )
                     },
                     onCancel = { navController.popBackStack() }
                 )

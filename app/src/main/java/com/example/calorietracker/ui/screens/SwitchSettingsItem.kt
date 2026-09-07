@@ -26,21 +26,21 @@ fun SwitchSettingsItem(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardColor),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, iconTint.copy(alpha = 0.22f))
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, iconTint.copy(alpha = 0.14f))
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 11.dp, vertical = 7.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(iconTint.copy(alpha = 0.13f), RoundedCornerShape(7.dp)),
+                    .size(38.dp)
+                    .background(iconTint.copy(alpha = 0.13f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -50,9 +50,10 @@ fun SwitchSettingsItem(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = textColor)
+                Text(title, style = MaterialTheme.typography.titleSmall, color = textColor, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.72f), maxLines = 2)
             }
             Switch(

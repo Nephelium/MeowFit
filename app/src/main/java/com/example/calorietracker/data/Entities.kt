@@ -27,6 +27,7 @@ data class UserProfileEntity(
     val medicationEnabled: Boolean = false, // Whether medication tracking is enabled
     val medications: String = "", // Comma-separated medication names
     val medicationTimes: String = "", // Comma-separated medication times (e.g. "08:00,12:00,20:00")
+    @androidx.room.ColumnInfo(defaultValue = "''") val medicationIds: String = "",
     val createdAt: String
 )
 
@@ -42,7 +43,8 @@ data class DailyRecordEntity(
     val totalFat: Int = 0, // grams
     val totalWater: Int = 0, // ml
     val sleepDuration: Int = 0, // minutes
-    val medicationTaken: String = "" // comma-separated "1,0,1" for each medication
+    val medicationTaken: String = "", // positional values refer to medicationSnapshot
+    @androidx.room.ColumnInfo(defaultValue = "''") val medicationSnapshot: String = ""
 )
 
 @Entity(

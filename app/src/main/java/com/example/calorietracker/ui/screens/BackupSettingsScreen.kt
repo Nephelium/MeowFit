@@ -134,7 +134,7 @@ fun BackupSettingsScreen(
             
             OutlinedButton(
                 onClick = {
-                    openDocumentLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    openDocumentLauncher.launch(arrayOf("application/zip", "application/json", "text/json", "text/plain", "application/octet-stream"))
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isLoading,
@@ -146,7 +146,7 @@ fun BackupSettingsScreen(
             }
             
             Text(
-                text = "注意：恢复操作将覆盖当前的同名记录，请谨慎操作。",
+                text = "支持 JSON 与 ZIP。恢复会更新同 ID 的条目及同日期的日记录，保留其他本机记录。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )

@@ -39,6 +39,8 @@ import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +92,7 @@ data class EntryItem(
     val time: String = "",
     val mealCategory: String? = null,
     val notes: String = "",
+    val id: String = java.util.UUID.randomUUID().toString(),
     val imagePath: String? = null,
     val nutritionReferenceAmount: Double? = null,
     val nutritionActualAmount: Double? = null,
@@ -238,11 +241,12 @@ fun AddEntryScreen(
     foodTemplates: List<FoodTemplateEntity> = emptyList(),
     onSaveFoodTemplate: (FoodTemplateEntity) -> Unit = {},
     onDeleteFoodTemplate: (FoodTemplateEntity) -> Unit = {},
-    onSave: (List<EntryItem>) -> Unit,
+    onSave: suspend (List<EntryItem>) -> Result<Unit>,
     onCancel: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(2) } // Default to Manual for safety
+    var selectedTab by rememberSaveable { mutableIntStateOf(2) } // Default to Manual for safety
     val tabs = listOf("AI 对话", "拍照识别", "手动输入")
+    val draftStates = rememberSaveableStateHolder()
     val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val selectedTheme = remember(selectedThemeIndex) { getTodayVisualTheme(selectedThemeIndex) }
     val accentColor = remember(selectedTheme, isDarkTheme) { themedAccentColor(selectedTheme, isDarkTheme) }
@@ -317,20 +321,22 @@ fun AddEntryScreen(
                         .fillMaxSize()
                         .background(cardColor.copy(alpha = if (isDarkTheme) 0.78f else 0.72f))
                 ) {
+                    draftStates.SaveableStateProvider(selectedTab) {
                     when (selectedTab) {
-                        0 -> AiDialogueTab(aiViewModel, userWeight, showMacros, onSave, accentColor, cardColor, onCardColor)
-                        1 -> PhotoRecognitionTab(aiViewModel, userWeight, showMacros, onSave, accentColor, cardColor, onCardColor)
+                        0 -> AiDialogueTab(aiViewModel, userWeight, showMacros, onSave, onCancel, accentColor, cardColor, onCardColor)
+                        1 -> PhotoRecognitionTab(aiViewModel, userWeight, showMacros, onSave, onCancel, accentColor, cardColor, onCardColor)
                         2 -> ManualInputTab(
                             showMacros = showMacros,
                             foodTemplates = foodTemplates,
                             onSaveFoodTemplate = onSaveFoodTemplate,
                             onDeleteFoodTemplate = onDeleteFoodTemplate,
                             onSave = { item -> onSave(listOf(item)) },
-                            onCancel = onCancel,
+                            onSaveSuccess = onCancel,
                             accentColor = accentColor,
                             cardColor = cardColor,
                             onCardColor = onCardColor
                         )
+                    }
                     }
                 }
             }
@@ -345,24 +351,24 @@ fun ManualInputTab(
     foodTemplates: List<FoodTemplateEntity>,
     onSaveFoodTemplate: (FoodTemplateEntity) -> Unit,
     onDeleteFoodTemplate: (FoodTemplateEntity) -> Unit,
-    onSave: (EntryItem) -> Unit,
-    onCancel: () -> Unit,
+    onSave: suspend (EntryItem) -> Result<Unit>,
+    onSaveSuccess: () -> Unit,
     accentColor: Color,
     cardColor: Color,
     onCardColor: Color
 ) {
-    var type by remember { mutableStateOf("food") }
-    var name by remember { mutableStateOf("") }
-    var calories by remember { mutableStateOf("") }
-    var carbs by remember { mutableStateOf("") }
-    var protein by remember { mutableStateOf("") }
-    var fat by remember { mutableStateOf("") }
-    var time by remember { mutableStateOf("") }
-    var startTime by remember { mutableStateOf("") }
-    var endTime by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var type by rememberSaveable { mutableStateOf("food") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var calories by rememberSaveable { mutableStateOf("") }
+    var carbs by rememberSaveable { mutableStateOf("") }
+    var protein by rememberSaveable { mutableStateOf("") }
+    var fat by rememberSaveable { mutableStateOf("") }
+    var time by rememberSaveable { mutableStateOf("") }
+    var startTime by rememberSaveable { mutableStateOf("") }
+    var endTime by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var selectedImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var showMediaSourceDialog by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -370,26 +376,26 @@ fun ManualInputTab(
     var nutritionSuggestions by remember { mutableStateOf<List<NutritionFoodItem>>(emptyList()) }
 
     // Weight adjustment state
-    var suggestionSource by remember { mutableStateOf<String?>(null) } // "history" or "official"
-    var weightGrams by remember { mutableStateOf("100") } // for official: current grams
-    var useSameWeight by remember { mutableStateOf(true) } // for history: same weight toggle
-    var previousGrams by remember { mutableStateOf("") } // for history: previous weight
-    var currentGrams by remember { mutableStateOf("") }  // for history: current weight
+    var suggestionSource by rememberSaveable { mutableStateOf<String?>(null) } // "history" or "official"
+    var weightGrams by rememberSaveable { mutableStateOf("100") } // for official: current grams
+    var useSameWeight by rememberSaveable { mutableStateOf(true) } // for history: same weight toggle
+    var previousGrams by rememberSaveable { mutableStateOf("") } // for history: previous weight
+    var currentGrams by rememberSaveable { mutableStateOf("") }  // for history: current weight
     // Base values (per 100g for official, or original values for history)
-    var baseCalories by remember { mutableStateOf(0.0) }
-    var baseCarbs by remember { mutableStateOf(0.0) }
-    var baseProtein by remember { mutableStateOf(0.0) }
-    var baseFat by remember { mutableStateOf(0.0) }
+    var baseCalories by rememberSaveable { mutableDoubleStateOf(0.0) }
+    var baseCarbs by rememberSaveable { mutableDoubleStateOf(0.0) }
+    var baseProtein by rememberSaveable { mutableDoubleStateOf(0.0) }
+    var baseFat by rememberSaveable { mutableDoubleStateOf(0.0) }
 
-    var nutritionMode by remember { mutableStateOf(false) }
-    var referenceAmount by remember { mutableStateOf("100") }
-    var actualAmount by remember { mutableStateOf("100") }
-    var amountUnit by remember { mutableStateOf(AmountUnit.GRAM) }
-    var referenceEnergy by remember { mutableStateOf("") }
-    var energyUnit by remember { mutableStateOf(EnergyUnit.KCAL) }
-    var referenceCarbs by remember { mutableStateOf("") }
-    var referenceProtein by remember { mutableStateOf("") }
-    var referenceFat by remember { mutableStateOf("") }
+    var nutritionMode by rememberSaveable { mutableStateOf(false) }
+    var referenceAmount by rememberSaveable { mutableStateOf("100") }
+    var actualAmount by rememberSaveable { mutableStateOf("100") }
+    var amountUnit by rememberSaveable { mutableStateOf(AmountUnit.GRAM) }
+    var referenceEnergy by rememberSaveable { mutableStateOf("") }
+    var energyUnit by rememberSaveable { mutableStateOf(EnergyUnit.KCAL) }
+    var referenceCarbs by rememberSaveable { mutableStateOf("") }
+    var referenceProtein by rememberSaveable { mutableStateOf("") }
+    var referenceFat by rememberSaveable { mutableStateOf("") }
 
     val nutritionCalculation = remember(
         referenceAmount,
@@ -471,17 +477,18 @@ fun ManualInputTab(
     val mealCategoryOptions = remember {
         CalorieUtils.manualSelectableMealCategories.map { it.label }
     }
-    var selectedMealCategory by remember { mutableStateOf<String?>(null) }
-    var mealCategoryTouched by remember { mutableStateOf(false) }
+    var selectedMealCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var mealCategoryTouched by rememberSaveable { mutableStateOf(false) }
     var showMealCategoryDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(type) {
-        if (type == "exercise") {
+    fun selectType(next: String) {
+        if (next == type) return
+        type = next
+        if (next == "exercise") {
             nutritionMode = false
             selectedMealCategory = null
             mealCategoryTouched = false
         }
-        // 切换类型时清理残留状态，避免带入错误数据
         time = ""
         startTime = ""
         endTime = ""
@@ -513,7 +520,7 @@ fun ManualInputTab(
                 .distinctBy { it.name }
                 .take(5)
             // Search official nutrition database (max 20, food only)
-            nutritionSuggestions = if (type == "food") NutritionDatabase.search(keyword, 20) else emptyList()
+            nutritionSuggestions = if (type == "food") withContext(Dispatchers.Default) { NutritionDatabase.search(keyword, 20) } else emptyList()
         }
     }
 
@@ -555,7 +562,7 @@ fun ManualInputTab(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(bgColor)
-                                .clickable { type = key }
+                                .clickable(enabled = !isSaving) { selectType(key) }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1176,59 +1183,94 @@ fun ManualInputTab(
 
                     val nutritionIsValid = !nutritionMode || nutritionCalculation is NutritionCalculation.Success
                     if (name.isNotBlank() && calValue > 0.0 && nutritionIsValid) {
+                        val draftType = type
+                        val draftName = name
+                        val draftTime = time
+                        val draftStart = startTime
+                        val draftEnd = endTime
+                        val draftNotes = notes
+                        val draftMeal = selectedMealCategory
+                        val draftImage = selectedImageUri
+                        val draftNutritionMode = nutritionMode
+                        val draftReference = referenceAmount
+                        val draftActual = actualAmount
+                        val draftAmountUnit = amountUnit
+                        val draftEnergy = referenceEnergy
+                        val draftEnergyUnit = energyUnit
+                        val draftCarbs = referenceCarbs
+                        val draftProtein = referenceProtein
+                        val draftFat = referenceFat
                         isSaving = true
                         coroutineScope.launch {
+                            var compressedImagePath: String? = null
+                            var committed = false
                             try {
-                            val compressedImagePath = withContext(Dispatchers.IO) {
-                                selectedImageUri?.let { ImageStorageUtils.compressAndSaveImage(context, it) }
-                            }
-                            if (type == "exercise") {
-                                val duration = CalorieUtils.calculateDuration(startTime, endTime)
-                                val recordTime = if (startTime.isNotBlank()) startTime else time
-                                val durationNote = if (duration > 0) "时长: $duration 分钟" else ""
-                                // 先剥离 notes 中残留的旧时长，避免与新时长重复
-                                val cleanedNotes = stripDurationNote(notes)
-                                val finalNotes = if (cleanedNotes.isNotBlank()) {
-                                    "$cleanedNotes${if (durationNote.isNotBlank()) ", $durationNote" else ""}"
-                                } else {
-                                    durationNote
+                                compressedImagePath = withContext(Dispatchers.IO) {
+                                    draftImage?.let { ImageStorageUtils.compressAndSaveImage(context, it) }
                                 }
+                                check(draftImage == null || compressedImagePath != null) { "图片保存失败，请检查剩余空间" }
+                                val entry = if (draftType == "exercise") {
+                                    val duration = CalorieUtils.calculateDuration(draftStart, draftEnd)
+                                    val recordTime = if (draftStart.isNotBlank()) draftStart else draftTime
+                                    val durationNote = if (duration > 0) "时长: $duration 分钟" else ""
+                                    // 先剥离 notes 中残留的旧时长，避免与新时长重复
+                                    val cleanedNotes = stripDurationNote(draftNotes)
+                                    val finalNotes = if (cleanedNotes.isNotBlank()) {
+                                        "$cleanedNotes${if (durationNote.isNotBlank()) ", $durationNote" else ""}"
+                                    } else {
+                                        durationNote
+                                    }
 
-                                onSave(
                                     EntryItem(
-                                        type = type,
-                                        name = name,
+                                        type = draftType,
+                                        name = draftName,
                                         calories = calValue,
                                         time = recordTime,
                                         notes = finalNotes,
                                         imagePath = compressedImagePath
                                     )
-                                )
-                            } else {
-                                onSave(
+                                } else {
                                     EntryItem(
-                                        type = type,
-                                        name = name,
+                                        type = draftType,
+                                        name = draftName,
                                         calories = calValue,
                                         carbs = carbsValue,
                                         protein = proteinValue,
                                         fat = fatValue,
-                                        time = time,
-                                        mealCategory = selectedMealCategory,
-                                        notes = notes,
+                                        time = draftTime,
+                                        mealCategory = draftMeal,
+                                        notes = draftNotes,
                                         imagePath = compressedImagePath,
-                                        nutritionReferenceAmount = referenceAmount.toDoubleOrNull().takeIf { nutritionMode },
-                                        nutritionActualAmount = actualAmount.toDoubleOrNull().takeIf { nutritionMode },
-                                        nutritionAmountUnit = amountUnit.name.takeIf { nutritionMode },
-                                        nutritionReferenceEnergy = referenceEnergy.toDoubleOrNull().takeIf { nutritionMode },
-                                        nutritionEnergyUnit = energyUnit.name.takeIf { nutritionMode },
-                                        nutritionReferenceCarbs = (referenceCarbs.toDoubleOrNull() ?: 0.0).takeIf { nutritionMode },
-                                        nutritionReferenceProtein = (referenceProtein.toDoubleOrNull() ?: 0.0).takeIf { nutritionMode },
-                                        nutritionReferenceFat = (referenceFat.toDoubleOrNull() ?: 0.0).takeIf { nutritionMode }
+                                        nutritionReferenceAmount = draftReference.toDoubleOrNull().takeIf { draftNutritionMode },
+                                        nutritionActualAmount = draftActual.toDoubleOrNull().takeIf { draftNutritionMode },
+                                        nutritionAmountUnit = draftAmountUnit.name.takeIf { draftNutritionMode },
+                                        nutritionReferenceEnergy = draftEnergy.toDoubleOrNull().takeIf { draftNutritionMode },
+                                        nutritionEnergyUnit = draftEnergyUnit.name.takeIf { draftNutritionMode },
+                                        nutritionReferenceCarbs = (draftCarbs.toDoubleOrNull() ?: 0.0).takeIf { draftNutritionMode },
+                                        nutritionReferenceProtein = (draftProtein.toDoubleOrNull() ?: 0.0).takeIf { draftNutritionMode },
+                                        nutritionReferenceFat = (draftFat.toDoubleOrNull() ?: 0.0).takeIf { draftNutritionMode }
                                     )
-                                )
-                            }
+                                }
+
+                                val result = onSave(entry)
+                                if (result.isSuccess) {
+                                    committed = true
+                                    onSaveSuccess()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "保存失败：${result.exceptionOrNull()?.localizedMessage ?: "未知错误"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            } catch (error: kotlinx.coroutines.CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                Toast.makeText(context, "保存失败：${error.localizedMessage}", Toast.LENGTH_LONG).show()
                             } finally {
+                                if (!committed) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                    ImageStorageUtils.deleteRecordImage(context, compressedImagePath)
+                                }
                                 isSaving = false
                             }
                         }
@@ -1240,7 +1282,7 @@ fun ManualInputTab(
                 colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary)
             ) {
                 Text(
-                    if (isSaving) "正在处理图片..." else "保存记录",
+                    if (isSaving) "正在保存..." else "保存记录",
                     style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -1347,12 +1389,13 @@ fun AiDialogueTab(
     viewModel: AiViewModel,
     userWeight: Float,
     showMacros: Boolean,
-    onSave: (List<EntryItem>) -> Unit,
+    onSave: suspend (List<EntryItem>) -> Result<Unit>,
+    onSaveSuccess: () -> Unit,
     accentColor: Color,
     cardColor: Color,
     onCardColor: Color
 ) {
-    var inputText by remember { mutableStateOf("") }
+    var inputText by rememberSaveable { mutableStateOf("") }
     val uiState by viewModel.uiState.collectAsState()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     
@@ -1370,10 +1413,12 @@ fun AiDialogueTab(
     val recognizedItems by viewModel.chatItemsFlow.collectAsState()
     
     // Image selection
-    var selectedImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedImageUris by rememberSaveable { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var showMediaSourceDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val saveScope = rememberCoroutineScope()
+    var isSavingRecords by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
@@ -1560,16 +1605,34 @@ fun AiDialogueTab(
                     Spacer(modifier = Modifier.height(5.dp))
                     
                     Button(
-                        onClick = { 
-                            onSave(recognizedItems.toList())
-                            viewModel.clearChatItems()
+                        onClick = {
+                            val itemsToSave = recognizedItems.toList()
+                            isSavingRecords = true
+                            saveScope.launch {
+                                try {
+                                    val result = onSave(itemsToSave)
+                                    if (result.isSuccess) {
+                                        viewModel.consumeChatItems(itemsToSave.map { it.id }.toSet())
+                                        onSaveSuccess()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "保存失败：${result.exceptionOrNull()?.localizedMessage ?: "未知错误"}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                } finally {
+                                    isSavingRecords = false
+                                }
+                            }
                         },
+                        enabled = !isSavingRecords,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary)
                     ) {
                         val totalCal = recognizedItems.sumOf { if (it.type == "food") it.calories else -it.calories }
-                        Text("确认添加 (${CalorieUtils.formatNumber(totalCal)} kcal)")
+                        Text(if (isSavingRecords) "正在保存..." else "确认添加 (${CalorieUtils.formatNumber(totalCal)} kcal)")
                     }
                 }
             }
@@ -1812,19 +1875,22 @@ fun PhotoRecognitionTab(
     viewModel: AiViewModel,
     userWeight: Float,
     showMacros: Boolean,
-    onSave: (List<EntryItem>) -> Unit,
+    onSave: suspend (List<EntryItem>) -> Result<Unit>,
+    onSaveSuccess: () -> Unit,
     accentColor: Color,
     cardColor: Color,
     onCardColor: Color
 ) {
     val context = LocalContext.current
-    var selectedImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val saveScope = rememberCoroutineScope()
+    var isSavingRecords by remember { mutableStateOf(false) }
+    var selectedImageUris by rememberSaveable { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var showMediaSourceDialog by remember { mutableStateOf(false) }
     val uiState by viewModel.photoUiState.collectAsState()
     
     val recognizedItems by viewModel.photoItemsFlow.collectAsState()
-    var notes by remember { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
     
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
@@ -2038,16 +2104,33 @@ fun PhotoRecognitionTab(
             item {
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
-                    onClick = { 
-                        onSave(recognizedItems.toList())
-                        viewModel.clearPhotoItems()
+                    onClick = {
+                        val itemsToSave = recognizedItems.toList()
+                        isSavingRecords = true
+                        saveScope.launch {
+                            try {
+                                val result = onSave(itemsToSave)
+                                if (result.isSuccess) {
+                                    viewModel.consumePhotoItems(itemsToSave.map { it.id }.toSet())
+                                    onSaveSuccess()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "保存失败：${result.exceptionOrNull()?.localizedMessage ?: "未知错误"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            } finally {
+                                isSavingRecords = false
+                            }
+                        }
                     },
-                    enabled = recognizedItems.isNotEmpty(),
+                    enabled = recognizedItems.isNotEmpty() && !isSavingRecords,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary)
                 ) {
-                    Text("确认添加", style = MaterialTheme.typography.titleMedium)
+                    Text(if (isSavingRecords) "正在保存..." else "确认添加", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(modifier = Modifier.height(32.dp)) // Extra space at bottom
             }

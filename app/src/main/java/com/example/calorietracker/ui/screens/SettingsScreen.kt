@@ -9,12 +9,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CutCornerShape as RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,14 +41,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 
 import com.example.calorietracker.data.update.UpdateStatus
-import com.example.calorietracker.util.IconManager
+import com.example.calorietracker.util.LauncherIcon
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import com.example.calorietracker.ui.components.PixelJournalBanner
 import com.example.calorietracker.ui.components.PixelSectionLabel
+import androidx.compose.ui.text.font.FontWeight
 import com.example.calorietracker.ui.theme.AppFontMode
 
 @Composable
@@ -66,9 +70,8 @@ fun SettingsScreen(
     onUpdateMedications: (String, String) -> Unit = { _, _ -> },
     onCheckUpdate: (String) -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
-    onPickAppIcon: () -> Unit = {},
-    onResetAppIcon: () -> Unit = {},
-    hasCustomIcon: Boolean = false,
+    selectedLauncherIcon: LauncherIcon = LauncherIcon.default,
+    onLauncherIconSelected: (LauncherIcon) -> Unit = {},
     fontMode: AppFontMode = AppFontMode.MEOW_FIT,
     onFontModeChange: (AppFontMode) -> Unit = {},
     visibleCalendarMetricIds: Set<CalendarMetricId> = CalendarMetricId.entries.toSet(),
@@ -180,16 +183,9 @@ fun SettingsScreen(
 
     if (showAppIconDialog) {
         AppIconDialog(
-            hasCustomIcon = hasCustomIcon,
+            selectedIcon = selectedLauncherIcon,
             onDismiss = { showAppIconDialog = false },
-            onPickFromGallery = {
-                showAppIconDialog = false
-                onPickAppIcon()
-            },
-            onReset = {
-                onResetAppIcon()
-                showAppIconDialog = false
-            },
+            onSelect = onLauncherIconSelected,
             containerColor = cardColor,
             textColor = onCardColor,
             accentColor = accentColor
@@ -239,13 +235,13 @@ fun SettingsScreen(
                 .background(Color.Transparent)
                 .verticalScroll(rememberScrollState())
                 .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
         Text(
             "设置", 
             style = MaterialTheme.typography.headlineMedium, 
             color = onCardColor,
-            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            modifier = Modifier.padding(top = 6.dp, bottom = 14.dp)
         )
 
         PixelJournalBanner(
@@ -403,8 +399,8 @@ fun SettingsScreen(
 
         SettingsItem(
             icon = Icons.Default.Face,
-            title = "图标图片预览",
-            subtitle = if (hasCustomIcon) "已保存预览图（不会替换桌面图标）" else "预览默认图标",
+            title = "更改 APP 图标",
+            subtitle = "当前：${selectedLauncherIcon.displayName}",
             onClick = { showAppIconDialog = true },
             cardColor = cardColor,
             iconTint = accentColor,
@@ -786,21 +782,21 @@ fun SettingsItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(containerColor = cardColor),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, iconTint.copy(alpha = 0.22f))
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, iconTint.copy(alpha = 0.14f))
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 11.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(iconTint.copy(alpha = 0.13f), RoundedCornerShape(7.dp)),
+                    .size(38.dp)
+                    .background(iconTint.copy(alpha = 0.13f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -810,9 +806,10 @@ fun SettingsItem(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = textColor, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.72f), maxLines = 2)
             }
             Icon(
@@ -1372,72 +1369,99 @@ fun MedicationDialog(
 
 @Composable
 fun AppIconDialog(
-    hasCustomIcon: Boolean,
+    selectedIcon: LauncherIcon,
     onDismiss: () -> Unit,
-    onPickFromGallery: () -> Unit,
-    onReset: () -> Unit,
+    onSelect: (LauncherIcon) -> Unit,
     containerColor: Color,
     textColor: Color,
     accentColor: Color
 ) {
-    val context = LocalContext.current
-    val iconBitmap = remember(hasCustomIcon) {
-        IconManager.loadIconBitmap(context, 160)
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("图标图片预览", color = textColor) },
+        title = { Text("挑一枚喜欢的图标", color = textColor, fontWeight = FontWeight.SemiBold) },
         containerColor = containerColor,
         titleContentColor = textColor,
         textContentColor = textColor,
         text = {
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    if (hasCustomIcon) "已保存自定义预览图。Android 不允许用任意图片动态替换桌面启动图标。" else "当前预览默认图标。",
+                    "五种风格，陪你记录每一天。轻点即可更换桌面图标，桌面刷新可能需要几秒。",
                     style = MaterialTheme.typography.bodySmall,
                     color = textColor.copy(alpha = 0.82f)
                 )
 
-                Box(
-                    modifier = Modifier.size(120.dp),
-                    contentAlignment = Alignment.Center
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 410.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (iconBitmap != null) {
-                        Image(
-                            bitmap = iconBitmap.asImageBitmap(),
-                            contentDescription = "应用图标预览",
-                            modifier = Modifier.size(120.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    } else {
-                        Text("无图标", color = textColor.copy(alpha = 0.4f))
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = onPickFromGallery,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("从相册选择", color = accentColor)
-                    }
-
-                    if (hasCustomIcon) {
-                        OutlinedButton(
-                            onClick = onReset,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                    items(
+                        count = LauncherIcon.entries.size,
+                        key = { LauncherIcon.entries[it].id }
+                    ) { index ->
+                        val icon = LauncherIcon.entries[index]
+                        val selected = icon == selectedIcon
+                        Surface(
+                            onClick = { onSelect(icon) },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                            color = if (selected) accentColor.copy(alpha = 0.12f) else Color.Transparent,
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) accentColor else textColor.copy(alpha = 0.16f)
+                            )
                         ) {
-                            Text("恢复默认", color = MaterialTheme.colorScheme.error)
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(82.dp)
+                                            .background(
+                                                color = colorResource(icon.backgroundColorRes),
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            painter = painterResource(icon.foregroundRes),
+                                            contentDescription = icon.displayName,
+                                            modifier = Modifier.fillMaxSize().padding(9.dp)
+                                        )
+                                    }
+                                    if (selected) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(24.dp),
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            color = accentColor
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "当前图标",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = icon.displayName,
+                                    color = textColor,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(icon.styleDescription, color = textColor.copy(alpha = 0.60f), style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }

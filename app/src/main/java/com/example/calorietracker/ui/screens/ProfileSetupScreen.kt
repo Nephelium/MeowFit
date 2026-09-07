@@ -286,8 +286,8 @@ fun SelectionButton(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Button(
         onClick = onClick,
