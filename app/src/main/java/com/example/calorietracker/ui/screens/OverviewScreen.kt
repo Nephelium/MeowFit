@@ -49,6 +49,11 @@ import com.example.calorietracker.data.DailyRecordEntity
 import com.example.calorietracker.ui.theme.*
 import com.example.calorietracker.domain.CalendarDisplayPolicy
 import com.example.calorietracker.domain.CalendarMetricId
+import com.example.calorietracker.domain.TrendChartPolicy
+import com.example.calorietracker.domain.TrendPeriod
+import com.example.calorietracker.domain.BodyWeightPolicy
+import com.example.calorietracker.domain.ChartSmoothingPolicy
+import com.example.calorietracker.domain.TrendSample as ChartPoint
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -59,7 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -155,12 +159,6 @@ private fun weekLabels(weekStartDay: Int): List<String> {
         listOf("日", "一", "二", "三", "四", "五", "六")
     }
 }
-
-private data class ChartPoint(
-    val date: java.time.LocalDate,
-    val value: Float,
-    val isInterpolated: Boolean = false
-)
 
 private fun prepareChartData(
     records: List<DailyRecordEntity>,
@@ -2540,6 +2538,10 @@ fun DayDetailDialog(
                                     OutlinedTextField(
                                         value = weightInput,
                                         onValueChange = { weightInput = it },
+                                        isError = BodyWeightPolicy.parse(weightInput) == null,
+                                        supportingText = {
+                                            if (BodyWeightPolicy.parse(weightInput) == null) Text(BodyWeightPolicy.ERROR_MESSAGE)
+                                        },
                                         modifier = Modifier.width(100.dp),
                                         singleLine = true,
                                         textStyle = MaterialTheme.typography.bodyMedium,
@@ -2560,8 +2562,8 @@ fun DayDetailDialog(
                             
                             TextButton(onClick = {
                                 if (showWeightEdit) {
-                                    val w = weightInput.toFloatOrNull()
-                                    if (w != null && w > 0) {
+                                    val w = BodyWeightPolicy.parse(weightInput)
+                                    if (w != null) {
                                         val normalizedWeight = normalizeWeightForCalendar(w)
                                         onUpdateWeight(normalizedWeight)
                                         weightInput = formatWeightForCalendar(normalizedWeight)
@@ -2650,20 +2652,6 @@ fun DayDetailDialog(
     }
 }
 
-private fun applyMovingAverage(points: List<ChartPoint>, windowDays: Int): List<ChartPoint> {
-    if (windowDays <= 1 || points.size < 3) return points
-    val halfWindow = windowDays / 2
-    return points.map { pt ->
-        val neighbors = points.filter { other ->
-            kotlin.math.abs((other.date.toEpochDay() - pt.date.toEpochDay()).toInt()) <= halfWindow
-        }
-        if (neighbors.size >= 2) {
-            val avg = neighbors.map { it.value }.average().toFloat()
-            ChartPoint(pt.date, avg, pt.isInterpolated)
-        } else { pt }
-    }
-}
-
 private fun computeNiceScale(dataMin: Float, dataMax: Float): Triple<Float, Float, Float> {
     if (dataMin == dataMax) return Triple(dataMin - 1f, dataMax + 1f, 1f)
     val range = (dataMax - dataMin).toDouble()
@@ -2693,10 +2681,8 @@ fun MetricTrendChart(
     accentColor: Color,
     contentColor: Color
 ) {
-    var viewMode by remember { mutableStateOf("Month") }
+    var viewMode by remember { mutableStateOf(TrendPeriod.MONTH) }
     var smoothDays by remember { mutableIntStateOf(3) }
-    var scaleX by remember { mutableFloatStateOf(1f) }
-    var scrollXDp by remember { mutableFloatStateOf(0f) }
 
     val lineColor = accentColor
     val dotColor = Color.White
@@ -2706,49 +2692,18 @@ fun MetricTrendChart(
     val vGridColor = contentColor.copy(alpha = 0.15f)
     val textColor = contentColor.copy(alpha = 0.72f)
 
-    // Determine date range (capped at today)
-    // today 作为 key：跨天后重组时重新计算，避免结束日期停留在昨天
     val today = java.time.LocalDate.now()
-    val dateRange = remember(year, month, viewMode, today) {
-        val cal = java.util.Calendar.getInstance()
-        val endYear: Int; val endMonth: Int; val endDay: Int
-        val startYear: Int; val startMonth: Int; val startDay: Int
-
-        when (viewMode) {
-            "Year" -> {
-                startYear = year; startMonth = 1; startDay = 1
-                endYear = year; endMonth = 12; endDay = 31
-            }
-            "Quarter" -> {
-                val m = month ?: cal.get(java.util.Calendar.MONTH)
-                val qStart = (m / 3) * 3
-                startYear = year; startMonth = qStart + 1; startDay = 1
-                cal.set(year, qStart + 2, 1)
-                endYear = cal.get(java.util.Calendar.YEAR)
-                endMonth = cal.get(java.util.Calendar.MONTH) + 1
-                endDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
-            }
-            else -> {
-                val m = month ?: cal.get(java.util.Calendar.MONTH)
-                startYear = year; startMonth = m + 1; startDay = 1
-                cal.set(year, m, 1)
-                endYear = year; endMonth = m + 1
-                endDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
-            }
-        }
-        val calcStart = java.time.LocalDate.of(startYear, startMonth, startDay)
-        val calcEnd = java.time.LocalDate.of(endYear, endMonth, endDay)
-        val actualEnd = if (calcEnd.isAfter(today)) today else calcEnd
-        val actualStart = if (calcStart.isAfter(actualEnd)) actualEnd else calcStart
-        actualStart to actualEnd
+    val selectedMonth = month ?: (today.monthValue - 1)
+    val dateRange = remember(year, selectedMonth, viewMode, today) {
+        TrendChartPolicy.dateRange(year, selectedMonth, viewMode, today)
     }
 
-    val rawPoints = remember(records, allItems, userProfile, metric, smoothDays, dateRange) {
-        prepareChartData(records, allItems, userProfile, metric, smoothDays, dateRange.first, dateRange.second)
+    val rawPoints = remember(records, allItems, userProfile, metric, smoothDays, dateRange, today) {
+        prepareChartData(records, allItems, userProfile, metric, smoothDays, dateRange.start, dateRange.dataEnd(today))
     }
 
     val smoothedPoints = remember(rawPoints, smoothDays) {
-        applyMovingAverage(rawPoints, smoothDays)
+        ChartSmoothingPolicy.smooth(rawPoints, smoothDays)
     }
 
     val realPoints = remember(rawPoints) { rawPoints.filter { !it.isInterpolated } }
@@ -2767,9 +2722,9 @@ fun MetricTrendChart(
             )
             // View mode
             Row {
-                listOf("Month" to "月", "Quarter" to "季", "Year" to "年").forEach { (mode, label) ->
+                listOf(TrendPeriod.MONTH to "月", TrendPeriod.QUARTER to "季", TrendPeriod.YEAR to "年").forEach { (mode, label) ->
                     TextButton(
-                        onClick = { viewMode = mode; scaleX = 1f; scrollXDp = 0f },
+                        onClick = { viewMode = mode },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = if (viewMode == mode) accentColor else contentColor.copy(alpha = 0.72f)
                         )
@@ -2780,6 +2735,11 @@ fun MetricTrendChart(
             }
         }
 
+        Text(
+            "${dateRange.start} 至 ${dateRange.end}",
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor
+        )
         Spacer(modifier = Modifier.height(4.dp))
 
         // Smooth selector
@@ -2824,9 +2784,6 @@ fun MetricTrendChart(
             else -> "${value.roundToInt()}"
         }
 
-        val density = LocalDensity.current
-        var containerWidthPx by remember { mutableFloatStateOf(1f) }
-
         // Touch tracking for data tooltip
         var touchX by remember { mutableStateOf<Float?>(null) }
         var touchActive by remember { mutableStateOf(false) }
@@ -2835,7 +2792,6 @@ fun MetricTrendChart(
             modifier = Modifier
                 .fillMaxWidth()
                 .clipToBounds()
-                .onSizeChanged { containerWidthPx = it.width.toFloat() }
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { offset ->
@@ -2856,12 +2812,9 @@ fun MetricTrendChart(
                     )
                 }
         ) {
-            val baseWidthDp = with(density) { containerWidthPx.toDp() }
-            val totalDays = (dateRange.second.toEpochDay() - dateRange.first.toEpochDay()).toInt()
             Canvas(
                 modifier = Modifier
-                    .offset(x = (-scrollXDp).dp)
-                    .width(((baseWidthDp * scaleX).coerceAtLeast(baseWidthDp)))
+                    .fillMaxWidth()
                     .height(250.dp)
                     .padding(start = 36.dp, end = 16.dp, top = 16.dp, bottom = 32.dp)
             ) {
@@ -2891,18 +2844,9 @@ fun MetricTrendChart(
                     }
                 }
 
-                if (smoothedPoints.size < 2) {
-                    val cx = width / 2
-                    val cy = height / 2
-                    drawCircle(lineColor, 4.dp.toPx(), Offset(cx, cy))
-                    return@Canvas
-                }
-
                 // X positioning based on actual date offsets, not data-point index
-                val dayXStep = width / totalDays.coerceAtLeast(1)
-                val startDate = dateRange.first
                 fun dateToX(date: java.time.LocalDate): Float =
-                    (date.toEpochDay() - startDate.toEpochDay()).toInt() * dayXStep
+                    dateRange.fraction(date) * width
 
                 // Build smoothed line positions (for drawing the trend line)
                 val smoothedPositions = smoothedPoints.map { pt ->
@@ -2921,14 +2865,15 @@ fun MetricTrendChart(
                 }
 
                 // ---- Vertical day grid lines (drawn before curves) ----
-                var vDay = dateRange.first
-                val vEnd = dateRange.second
+                var vDay = dateRange.start
+                val vEnd = dateRange.end
+                val gridStep = if (viewMode == TrendPeriod.YEAR) 7L else 1L
                 while (!vDay.isAfter(vEnd)) {
                     val vx = dateToX(vDay)
                     if (vx >= 0f && vx <= width) {
                         drawLine(vGridColor, Offset(vx, 0f), Offset(vx, height), 0.5f.dp.toPx())
                     }
-                    vDay = vDay.plusDays(1)
+                    vDay = vDay.plusDays(gridStep)
                 }
 
                 // ---- Draw data points at original (raw) positions (bottom layer) ----
@@ -3062,7 +3007,7 @@ fun MetricTrendChart(
                         }
                         val textW = tooltipPaint.measureText(labelText) + 20.dp.toPx()
                         val textH = 32.dp.toPx()
-                        val tooltipBgX = (nearestXOffset - textW / 2).coerceIn(0f, width - textW)
+                        val tooltipBgX = (nearestXOffset - textW / 2).coerceIn(0f, (width - textW).coerceAtLeast(0f))
                         val tooltipBgY = 8.dp.toPx()
                         val bgRect = android.graphics.RectF(tooltipBgX, tooltipBgY, tooltipBgX + textW, tooltipBgY + textH)
                         val bgPaint = android.graphics.Paint().apply {
@@ -3083,29 +3028,21 @@ fun MetricTrendChart(
                     textSize = 10.sp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                 }
-                val minLabelGapPx = 72f
-                val labelStepDays = (minLabelGapPx / dayXStep.coerceAtLeast(0.01f)).toInt().coerceAtLeast(1)
-                val lastDate = dateRange.second
-                val lastLabelX = dateToX(lastDate)
-                var prevLabelX = -999f
-                var day = dateRange.first
-                var labelIndex = 0
-                while (!day.isAfter(lastDate)) {
-                    val lx = dateToX(day)
-                    if (lx - prevLabelX >= minLabelGapPx && (lastLabelX - lx >= minLabelGapPx || day == lastDate)) {
-                        val label = String.format("%02d-%02d", day.monthValue, day.dayOfMonth)
-                        xDatePaint.color = (if (labelIndex % 2 == 0) accentColor else textColor).toArgb()
-                        drawContext.canvas.nativeCanvas.drawText(label, lx, height + 20.dp.toPx(), xDatePaint)
-                        prevLabelX = lx
-                        labelIndex++
-                    }
-                    day = day.plusDays(labelStepDays.toLong())
+                fun dateLabel(date: java.time.LocalDate) =
+                    String.format(Locale.getDefault(), "%02d-%02d", date.monthValue, date.dayOfMonth)
+                // 使用实际字体宽度和 dp 间距，适应屏幕密度与系统字体大小。
+                val maxLabelWidth = (0..9).maxOf { digit ->
+                    xDatePaint.measureText("$digit$digit-$digit$digit")
                 }
-                // Always draw the last date if not already drawn
-                if (lastLabelX - prevLabelX >= 4f) {
-                    val label = String.format("%02d-%02d", lastDate.monthValue, lastDate.dayOfMonth)
+                val labels = TrendChartPolicy.labelDates(dateRange, width, maxLabelWidth * 1.5f + 12.dp.toPx())
+                labels.forEachIndexed { labelIndex, day ->
+                    xDatePaint.textAlign = when (day) {
+                        dateRange.start -> android.graphics.Paint.Align.LEFT
+                        dateRange.end -> android.graphics.Paint.Align.RIGHT
+                        else -> android.graphics.Paint.Align.CENTER
+                    }
                     xDatePaint.color = (if (labelIndex % 2 == 0) accentColor else textColor).toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(label, lastLabelX, height + 20.dp.toPx(), xDatePaint)
+                    drawContext.canvas.nativeCanvas.drawText(dateLabel(day), dateToX(day), height + 20.dp.toPx(), xDatePaint)
                 }
             }
         }

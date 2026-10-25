@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import com.example.calorietracker.util.CalorieUtils
 import com.example.calorietracker.util.ImageStorageUtils
 import com.example.calorietracker.domain.MedicationPolicy
+import com.example.calorietracker.domain.BodyWeightPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlin.math.roundToInt
@@ -33,6 +34,17 @@ class CalorieRepository(
         aiDao.insertMessage(message)
     }
 
+    suspend fun saveWeeklyChatMessage(message: AiChatMessageEntity) {
+        val week = requireNotNull(message.weekStartDate)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            database.withTransaction {
+                if (!aiDao.weeklyMessageExists(week, message.timestamp, message.role, message.content)) {
+                    aiDao.insertMessage(message.copy(id = 0))
+                }
+            }
+        }
+    }
+
     suspend fun clearAiMessages() {
         aiDao.clearGlobalMessages()
     }
@@ -52,6 +64,9 @@ class CalorieRepository(
     fun getAllFoodTemplates(): Flow<List<FoodTemplateEntity>> = foodTemplateDao.getAllTemplates()
 
     suspend fun saveUserProfile(profile: UserProfileEntity) {
+        require(BodyWeightPolicy.isValid(profile.weight) && BodyWeightPolicy.isValid(profile.targetWeight)) {
+            BodyWeightPolicy.ERROR_MESSAGE
+        }
         database.withTransaction {
             val existing = userDao.getUserProfileSync()
             val updated = existing?.copy(
@@ -126,7 +141,8 @@ class CalorieRepository(
     }
 
     suspend fun updateWeight(date: String, weight: Float?) {
-        val normalizedWeight = weight?.takeIf { it.isFinite() && it > 0f }
+        require(weight == null || BodyWeightPolicy.isValid(weight)) { BodyWeightPolicy.ERROR_MESSAGE }
+        val normalizedWeight = weight
         database.withTransaction {
             val exists = recordDao.getDailyRecordSync(date) != null
             if (exists || normalizedWeight != null) {

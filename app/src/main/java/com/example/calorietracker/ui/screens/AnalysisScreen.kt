@@ -263,7 +263,10 @@ fun AnalysisScreen(
             }
             val dietDays = weekRecords.count { it.totalIntake > 0 }
             val exerciseDays = weekRecords.count { it.totalBurned > 0 }
-            if (dietDays + exerciseDays < 2) {
+            if (!WeeklyAnalysisPolicy.hasEnoughRecordedDays(
+                    weekRecords.filter { it.totalIntake > 0 }.map { it.date },
+                    weekRecords.filter { it.totalBurned > 0 }.map { it.date }
+                )) {
                 monday = monday.plusWeeks(1)
                 continue
             }
@@ -750,7 +753,7 @@ fun AnalysisScreen(
                                             )
                                         )
                                         // 只在新周报成功落库后清理旧对话，避免 API 失败时丢历史。
-                                        app.repository.clearAiMessagesByWeek(summary.weekStartDate)
+                                        aiViewModel.clearWeeklyChat(summary.weekStartDate)
                                         generatingWeek = null
                                     } catch (e: Exception) {
                                         generatingWeek = null

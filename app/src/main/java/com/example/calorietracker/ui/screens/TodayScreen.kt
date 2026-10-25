@@ -79,6 +79,7 @@ import com.example.calorietracker.ui.theme.deficitColor
 import com.example.calorietracker.ui.theme.mealCategoryColors
 import com.example.calorietracker.util.BitmapUtils
 import com.example.calorietracker.util.CalorieUtils
+import com.example.calorietracker.domain.BodyWeightPolicy
 import com.example.calorietracker.util.ImageStorageUtils
 import java.io.File
 import java.io.FileOutputStream
@@ -2818,6 +2819,7 @@ fun WeightDialog(
     accentColor: Color
 ) {
     var weightStr by remember { mutableStateOf(currentWeight.toString()) }
+    val parsedWeight = BodyWeightPolicy.parse(weightStr)
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -2833,6 +2835,8 @@ fun WeightDialog(
                     value = weightStr,
                     onValueChange = { weightStr = it },
                     label = { Text("体重 (kg)") },
+                    isError = parsedWeight == null,
+                    supportingText = { if (parsedWeight == null) Text(BodyWeightPolicy.ERROR_MESSAGE) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -2849,11 +2853,8 @@ fun WeightDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(onClick = {
-                        val w = weightStr.toFloatOrNull()
-                        if (w != null && w > 0) {
-                            onConfirm(w)
-                        }
-                    }) {
+                        parsedWeight?.let(onConfirm)
+                    }, enabled = parsedWeight != null) {
                         Text("保存", color = accentColor)
                     }
                 }

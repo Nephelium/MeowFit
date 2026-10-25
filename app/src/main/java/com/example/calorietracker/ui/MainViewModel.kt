@@ -91,11 +91,17 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
         _selectedDate.value = date
     }
 
-    fun saveProfile(profile: UserProfileEntity) {
-        viewModelScope.launch(writeErrorHandler) {
-            repository.saveUserProfile(profile)
+    suspend fun saveProfile(profile: UserProfileEntity): Result<Unit> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            try {
+                repository.saveUserProfile(profile)
+                Result.success(Unit)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
         }
-    }
 
     fun addRecordItem(
         type: String, 
@@ -205,8 +211,7 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
 
     fun updateWeight(weight: Float, targetDate: String? = null) {
         viewModelScope.launch(writeErrorHandler) {
-            val w = if (weight <= 0f) null else weight
-            repository.updateWeight(targetDate ?: _selectedDate.value, w)
+            repository.updateWeight(targetDate ?: _selectedDate.value, weight)
         }
     }
 

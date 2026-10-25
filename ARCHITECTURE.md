@@ -37,3 +37,12 @@ Room 当前版本为 18。17→18 添加 user_profile.medicationIds 与 daily_re
 - LauncherIconManager 保持固定 alias/ID，先启用新入口再禁用其他入口；失败回退。资源原始 PNG 保持透明，XML 控制安全边距和主题色。
 
 大型页面进一步拆分、周报流程整体迁移至独立 ViewModel 属于后续结构工作，本次只修改与已确认问题直接相关的路径。
+
+## 2.1.1 趋势与提交规则
+
+- `TrendChartPolicy` 将显示窗口与数据截止日期分开；季视图为截止日期向前推三个月，月与年保持完整日历坐标。
+- `BodyWeightPolicy` 统一体重有限值及 20–400 kg 范围。Repository 拒绝无效输入，只有明确传入 null 才清空体重。
+- `ChartSmoothingPolicy` 按 N 个日历日取平均，偶数窗口前侧多一天，边缘使用已有样本，保留插值标记。
+- `WeeklyAnalysisPolicy` 以饮食与运动日期的并集判断两天门槛。
+- `ProfileSetupScreen` 等待提交结果，失败保留表单；`MainViewModel.saveProfile` 在短暂非取消提交中返回结果。
+- `WeeklyChatDelivery` 管理加载、草稿、请求和保存重试，由活动级 `AiViewModel` 按周持有。回复保存失败只重试该回复的持久化，Repository 按周、时间戳、角色与内容进行事务内幂等写入。重新分析先关闭旧周对话任务，阻止迟到回复重新写回；页面重入在无待保存内容时同步最新历史。未保存回复会保留在当前应用进程的内存中，强制结束进程前仍需完成保存。

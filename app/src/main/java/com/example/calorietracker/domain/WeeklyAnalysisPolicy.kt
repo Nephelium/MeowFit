@@ -5,6 +5,9 @@ import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 
 object WeeklyAnalysisPolicy {
+    fun hasEnoughRecordedDays(dietDates: Iterable<String>, exerciseDates: Iterable<String>): Boolean =
+        (dietDates.toSet() + exerciseDates.toSet()).size >= 2
+
     fun weekMonday(date: LocalDate): LocalDate =
         date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 

@@ -671,8 +671,8 @@ fun MainApp(
                     userProfile = userProfile,
                     onSave = { profile ->
                         viewModel.saveProfile(profile)
-                        navController.popBackStack()
-                    }
+                    },
+                    onSaveSuccess = { navController.popBackStack() }
                 )
 
             }

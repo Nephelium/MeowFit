@@ -26,6 +26,9 @@ interface AiDao {
     @Query("SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE timestamp = :timestamp AND role = :role AND content = :content)")
     suspend fun messageExists(timestamp: Long, role: String, content: String): Boolean
 
+    @Query("SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE weekStartDate = :week AND timestamp = :timestamp AND role = :role AND content = :content)")
+    suspend fun weeklyMessageExists(week: String, timestamp: Long, role: String, content: String): Boolean
+
     @Query("DELETE FROM ai_chat_messages WHERE weekStartDate IS NULL")
     suspend fun clearGlobalMessages()
 

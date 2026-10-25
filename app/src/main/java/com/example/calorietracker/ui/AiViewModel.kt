@@ -9,6 +9,8 @@ import com.example.calorietracker.CalorieTrackerApp
 import com.example.calorietracker.data.AiChatMessageEntity
 import com.example.calorietracker.data.ai.*
 import com.example.calorietracker.domain.RequestGeneration
+import com.example.calorietracker.domain.WeeklyChatDelivery
+import com.example.calorietracker.domain.WeeklyChatTurn
 import com.example.calorietracker.ui.screens.ChatMessage
 import com.example.calorietracker.ui.screens.EntryItem
 import com.example.calorietracker.util.AppImageStore
@@ -35,6 +37,29 @@ class AiViewModel internal constructor(
     private var chatJob: Job? = null
     private var photoJob: Job? = null
     private var clearJob: Job? = null
+    private val weeklyChats = mutableMapOf<String, WeeklyChatDelivery>()
+
+    fun weeklyChat(week: String): WeeklyChatDelivery = weeklyChats.getOrPut(week) {
+        WeeklyChatDelivery(
+            scope = viewModelScope,
+            load = { repository.getAiMessagesByWeek(week).first().map {
+                WeeklyChatTurn(it.role, it.content, it.timestamp, it.id.toString(), it.imageUrl)
+            } },
+            save = { repository.saveWeeklyChatMessage(AiChatMessageEntity(
+                role = it.role, content = it.content, timestamp = it.timestamp, weekStartDate = week, imageUrl = it.imageUrl
+            )) },
+            request = { context, history, weight ->
+                aiService.sendPlainChat(listOf(mapOf("role" to "system", "content" to context)) +
+                    history.map { mapOf("role" to it.role, "content" to it.content) }, weight)
+            },
+            checkConfiguration = { check(aiService.getConfig().apiKey.isNotBlank()) { "请先在设置中配置 AI API Key" } }
+        )
+    }
+
+    suspend fun clearWeeklyChat(week: String) {
+        weeklyChats.remove(week)?.close()
+        repository.clearAiMessagesByWeek(week)
+    }
     private val _uiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val uiState = _uiState.asStateFlow()
     private val _photoUiState = MutableStateFlow<AiUiState>(AiUiState.Idle)

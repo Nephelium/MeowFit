@@ -7,25 +7,35 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.calorietracker.data.UserProfileEntity
 import com.example.calorietracker.util.CalorieUtils
+import com.example.calorietracker.domain.BodyWeightPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSetupScreen(
     userProfile: UserProfileEntity? = null,
-    onSave: (UserProfileEntity) -> Unit
+    onSave: suspend (UserProfileEntity) -> Result<Unit>,
+    onSaveSuccess: () -> Unit = {}
 ) {
     val isDarkTheme = isSystemInDarkTheme()
     val selectedThemeIndex = userProfile?.selectedTodayThemeIndex ?: 0
     val selectedTheme = remember(selectedThemeIndex) { getTodayVisualTheme(selectedThemeIndex) }
     val accentColor = remember(selectedTheme, isDarkTheme) { themedAccentColor(selectedTheme, isDarkTheme) }
-    var name by remember { mutableStateOf(userProfile?.name ?: "") }
-    var gender by remember { mutableStateOf(userProfile?.gender ?: "male") }
+    var name by rememberSaveable { mutableStateOf(userProfile?.name ?: "") }
+    var gender by rememberSaveable { mutableStateOf(userProfile?.gender ?: "male") }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = isSaving) {}
     
     // Parse existing birthDate or fallback to age-based estimation or default
     val initialDate = remember(userProfile) {
@@ -40,9 +50,9 @@ fun ProfileSetupScreen(
     }
 
     val initialParts = initialDate.split("-")
-    var birthYear by remember { mutableStateOf(if (initialParts.size == 3) initialParts[0] else "2000") }
-    var birthMonth by remember { mutableStateOf(if (initialParts.size == 3) initialParts[1] else "01") }
-    var birthDay by remember { mutableStateOf(if (initialParts.size == 3) initialParts[2] else "01") }
+    var birthYear by rememberSaveable { mutableStateOf(if (initialParts.size == 3) initialParts[0] else "2000") }
+    var birthMonth by rememberSaveable { mutableStateOf(if (initialParts.size == 3) initialParts[1] else "01") }
+    var birthDay by rememberSaveable { mutableStateOf(if (initialParts.size == 3) initialParts[2] else "01") }
 
     // Calculate age dynamically
     val ageInt = remember(birthYear, birthMonth, birthDay) {
@@ -53,11 +63,11 @@ fun ProfileSetupScreen(
         CalorieUtils.calculateAge(dateStr)
     }
 
-    var height by remember { mutableStateOf(userProfile?.height?.toString() ?: "170") }
-    var weight by remember { mutableStateOf(userProfile?.weight?.toString() ?: "60") }
-    var targetWeight by remember { mutableStateOf(userProfile?.targetWeight?.toString() ?: "55") }
-    var activityLevel by remember { mutableStateOf(userProfile?.activityLevel ?: "sedentary") }
-    var goal by remember { mutableStateOf(userProfile?.goal ?: "lose") }
+    var height by rememberSaveable { mutableStateOf(userProfile?.height?.toString() ?: "170") }
+    var weight by rememberSaveable { mutableStateOf(userProfile?.weight?.toString() ?: "60") }
+    var targetWeight by rememberSaveable { mutableStateOf(userProfile?.targetWeight?.toString() ?: "55") }
+    var activityLevel by rememberSaveable { mutableStateOf(userProfile?.activityLevel ?: "sedentary") }
+    var goal by rememberSaveable { mutableStateOf(userProfile?.goal ?: "lose") }
 
     val validBirthDate = remember(birthYear, birthMonth, birthDay) {
         runCatching {
@@ -71,8 +81,8 @@ fun ProfileSetupScreen(
         }
     }
     val heightValue = height.toFloatOrNull()?.takeIf { it.isFinite() && it in 100f..250f }
-    val weightValue = weight.toFloatOrNull()?.takeIf { it.isFinite() && it in 20f..400f }
-    val targetWeightValue = targetWeight.toFloatOrNull()?.takeIf { it.isFinite() && it in 20f..400f }
+    val weightValue = BodyWeightPolicy.parse(weight)
+    val targetWeightValue = BodyWeightPolicy.parse(targetWeight)
     val formIsValid = validBirthDate != null && heightValue != null && weightValue != null && targetWeightValue != null
 
     val scrollState = rememberScrollState()
@@ -232,6 +242,7 @@ fun ProfileSetupScreen(
 
             Button(
                 onClick = {
+                    if (isSaving) return@Button
                     val date = validBirthDate ?: return@Button
                     val dateStr = date.toString()
                     val heightFloat = heightValue ?: return@Button
@@ -266,17 +277,33 @@ fun ProfileSetupScreen(
                         dailyCalorieTarget = dailyTarget,
                         createdAt = java.time.Instant.now().toString()
                     )
-                    onSave(profile)
+                    isSaving = true
+                    saveError = null
+                    scope.launch {
+                        try {
+                            onSave(profile).fold(
+                                onSuccess = { onSaveSuccess() },
+                                onFailure = { saveError = "保存失败：${it.localizedMessage ?: "请重试"}" }
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            saveError = "保存失败：${error.localizedMessage ?: "请重试"}"
+                        } finally {
+                            isSaving = false
+                        }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = formIsValid,
+                enabled = formIsValid && !isSaving,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
                     contentColor = Color.White
                 )
             ) {
-                Text("保存并开始")
+                Text(if (isSaving) "保存中…" else if (userProfile == null) "保存并开始" else "保存")
             }
+            saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

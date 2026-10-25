@@ -21,13 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.calorietracker.CalorieTrackerApp
 import com.example.calorietracker.data.*
-import com.example.calorietracker.data.ai.AiService
 import com.example.calorietracker.ui.AiViewModel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import com.example.calorietracker.domain.WeeklyChatFailure
 import java.time.LocalDate
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AnalysisDetailScreen(
     weekStartDate: String,
@@ -48,14 +46,13 @@ fun AnalysisDetailScreen(
             null
         }
     }
-    val aiService = remember { AiService(context) }
+    val config by aiViewModel.config.collectAsState()
 
     val isDarkTheme = isSystemInDarkTheme()
     val selectedTheme = remember(selectedThemeIndex) { getTodayVisualTheme(selectedThemeIndex) }
     val cardColor = remember(selectedTheme, isDarkTheme) { themedDashboardCardColor(selectedTheme, isDarkTheme) }
     val onCardColor = com.example.calorietracker.ui.theme.onCardColor(cardColor, isDarkTheme)
     val accentColor = remember(selectedTheme, isDarkTheme) { themedAccentColor(selectedTheme, isDarkTheme) }
-    val scope = rememberCoroutineScope()
 
     var summary by remember { mutableStateOf<WeeklySummaryEntity?>(null) }
 
@@ -70,37 +67,23 @@ fun AnalysisDetailScreen(
     // Panel ratio: report vs chat
     var reportRatio by remember { mutableFloatStateOf(0.65f) }
 
-    // Chat state
-    var chatInput by remember { mutableStateOf("") }
-    val chatMessages = remember(weekStartDate) { mutableStateListOf<ChatMessage>() }
-    var loadedInitial by remember(weekStartDate) { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
+    val delivery = remember(aiViewModel, weekStartDate) { aiViewModel.weeklyChat(weekStartDate) }
+    LaunchedEffect(delivery) { delivery.refresh() }
+    val chatState by delivery.state.collectAsState()
+    val chatInput = chatState.draft
+    val chatMessages = chatState.messages.map { ChatMessage(id = it.id, role = it.role, content = it.content, imageUrl = it.imageUrl) }
+    val loadedInitial = chatState.loaded
+    val isLoading = chatState.busy
+    val visibleReportRatio = if (chatState.error != null || isLoading || chatInput.isNotBlank()) {
+        minOf(reportRatio, 0.30f)
+    } else reportRatio
     val listState = rememberLazyListState()
-
-    // Load persisted chat messages for this week
-    LaunchedEffect(weekStartDate) {
-        try {
-            val entities = app.repository.getAiMessagesByWeek(weekStartDate).first()
-            chatMessages.clear()
-            chatMessages.addAll(entities.map { entity ->
-                ChatMessage(
-                    id = entity.id.toString(),
-                    role = entity.role,
-                    content = entity.content,
-                    imageUrl = entity.imageUrl
-                )
-            })
-            loadedInitial = true
-        } catch (_: Exception) {
-            loadedInitial = true
-        }
-    }
 
     // Approximate token counter (rough: 1 char per token，中文按 1:1 估算避免系统性低估)
     fun estimateTokens(text: String): Int = text.length
     val chatTokens = chatMessages.sumOf { estimateTokens(it.content) }
-    val maxChatTokens = remember {
-        val contextMessages = aiService.getConfig().maxContext
+    val maxChatTokens = remember(config.maxContext) {
+        val contextMessages = config.maxContext
         if (contextMessages >= 21) 900_000 else contextMessages.coerceAtLeast(1) * 4_000
     }
     val showTokenWarning = chatTokens > maxChatTokens * 0.8
@@ -140,53 +123,7 @@ $dataText
     }
 
     fun sendChatMessage() {
-        val input = chatInput.trim()
-        if (input.isBlank() || isLoading || !loadedInitial) return
-
-        // 先校验 API Key，再持久化用户消息
-        val config = aiService.getConfig()
-        if (config.apiKey.isBlank()) {
-            // 错误提示只进内存列表，不落库，避免之后被当作正常历史发给 API
-            chatMessages.add(ChatMessage(role = "assistant", content = "请先在设置中配置 AI API Key。"))
-            return
-        }
-
-        chatInput = ""
-        val userMsg = ChatMessage(role = "user", content = input)
-        chatMessages.add(userMsg)
-        isLoading = true
-
-        scope.launch {
-            try {
-                runCatching {
-                    app.repository.addAiMessage(
-                        AiChatMessageEntity(
-                            role = "user",
-                            content = input,
-                            weekStartDate = weekStartDate
-                        )
-                    )
-                }
-
-                // Build message list with system context prepended
-                val allMsgs = mutableListOf<Map<String, String>>()
-                allMsgs.add(mapOf("role" to "system", "content" to systemContext))
-                allMsgs.addAll(chatMessages.map { mapOf("role" to it.role, "content" to it.content) })
-                val reply = aiService.sendPlainChat(allMsgs, userProfile?.weight ?: 70f)
-                val assistantMsg = ChatMessage(role = "assistant", content = reply)
-                chatMessages.add(assistantMsg)
-                runCatching {
-                    app.repository.addAiMessage(
-                        AiChatMessageEntity(role = "assistant", content = reply, weekStartDate = weekStartDate)
-                    )
-                }
-            } catch (e: Exception) {
-                // 错误消息只进内存列表，不落库
-                chatMessages.add(ChatMessage(role = "assistant", content = "抱歉，请求失败：${e.localizedMessage}"))
-            } finally {
-                isLoading = false
-            }
-        }
+        delivery.send(systemContext, userProfile?.weight ?: 70f)
     }
 
     Scaffold(
@@ -222,6 +159,8 @@ $dataText
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .padding(horizontal = 16.dp)
         ) {
             // Summary content area
@@ -232,7 +171,7 @@ $dataText
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(reportRatio)
+                        .weight(visibleReportRatio)
                         .clickable { reportRatio = 0.80f }
                 ) {
                     Column(
@@ -301,7 +240,7 @@ $dataText
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f - reportRatio)
+                    .weight(1f - visibleReportRatio)
                     .clickable { reportRatio = 0.30f }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -352,6 +291,27 @@ $dataText
                         }
                     }
 
+                    chatState.error?.let { error ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(error, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(enabled = !isLoading, onClick = {
+                                when (chatState.failure) {
+                                    WeeklyChatFailure.LOAD -> delivery.reload()
+                                    WeeklyChatFailure.REPLY_SAVE -> delivery.retrySave()
+                                    WeeklyChatFailure.REQUEST -> delivery.retryRequest()
+                                    else -> sendChatMessage()
+                                }
+                            }) {
+                                Text(when (chatState.failure) {
+                                    WeeklyChatFailure.REPLY_SAVE -> "重试保存"
+                                    WeeklyChatFailure.LOAD -> "重新加载"
+                                    else -> "重试发送"
+                                })
+                            }
+                        }
+                    }
+
                     // Input area
                     Row(
                         modifier = Modifier
@@ -361,7 +321,7 @@ $dataText
                     ) {
                         OutlinedTextField(
                             value = chatInput,
-                            onValueChange = { chatInput = it },
+                            onValueChange = delivery::updateDraft,
                             modifier = Modifier.weight(1f),
                             placeholder = { Text("输入消息...", color = onCardColor.copy(alpha = 0.4f)) },
                             shape = RoundedCornerShape(12.dp),
@@ -377,7 +337,8 @@ $dataText
                         Spacer(modifier = Modifier.width(8.dp))
                         FilledIconButton(
                             onClick = { sendChatMessage() },
-                            enabled = loadedInitial && chatInput.isNotBlank() && !isLoading && chatTokens <= maxChatTokens,
+                            enabled = loadedInitial && chatInput.isNotBlank() && !isLoading &&
+                                chatState.pendingReply == null && chatTokens <= maxChatTokens,
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = accentColor,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
