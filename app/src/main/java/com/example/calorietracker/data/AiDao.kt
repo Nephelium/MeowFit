@@ -29,6 +29,13 @@ interface AiDao {
     @Query("SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE weekStartDate = :week AND timestamp = :timestamp AND role = :role AND content = :content)")
     suspend fun weeklyMessageExists(week: String, timestamp: Long, role: String, content: String): Boolean
 
+    /** 同一对话范围（全局为 NULL）内按时间、角色和原文判重。 */
+    @Query("SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE weekStartDate IS :week AND timestamp = :timestamp AND role = :role AND content = :content)")
+    suspend fun messageExistsInScope(week: String?, timestamp: Long, role: String, content: String): Boolean
+
+    @Query("SELECT COUNT(*) FROM ai_chat_messages WHERE instr(imageUrl, :imageUri) > 0")
+    suspend fun countMessagesReferencingImage(imageUri: String): Int
+
     @Query("DELETE FROM ai_chat_messages WHERE weekStartDate IS NULL")
     suspend fun clearGlobalMessages()
 

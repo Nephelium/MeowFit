@@ -301,12 +301,16 @@ fun AnalysisScreen(
         }
     }
 
-    // Re-check missing closed weeks whenever the page is entered or its source data changes.
+    // Re-check the previous complete week whenever the page is entered or its source data changes.
+    // Older weeks are only generated on explicit request, matching the consent dialog and avoiding surprise API cost.
     LaunchedEffect(consentGiven, records, allItems) {
         if (!consentGiven) return@LaunchedEffect
         val dao = analysisDao ?: return@LaunchedEffect
         try {
-            generateAllWeeks(dao)
+            val (autoStart, autoEnd) = WeeklyAnalysisPolicy.automaticRange(LocalDate.now())
+            generateAllWeeks(dao, autoStart, autoEnd)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = "生成失败：${e.localizedMessage}"
         } finally {
@@ -712,6 +716,8 @@ fun AnalysisScreen(
                                     val dao = analysisDao ?: return@launch
                                     try {
                                         dao.deleteSummary(summary.weekStartDate)
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         errorMessage = "删除失败：${e.localizedMessage}"
                                     }
@@ -732,6 +738,8 @@ fun AnalysisScreen(
                                             )
                                         )
                                         generatingWeek = null
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         generatingWeek = null
                                         errorMessage = "重试失败：${e.localizedMessage}"
@@ -755,6 +763,8 @@ fun AnalysisScreen(
                                         // 只在新周报成功落库后清理旧对话，避免 API 失败时丢历史。
                                         aiViewModel.clearWeeklyChat(summary.weekStartDate)
                                         generatingWeek = null
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         generatingWeek = null
                                         errorMessage = "重新分析失败：${e.localizedMessage}"
@@ -891,6 +901,8 @@ fun AnalysisScreen(
                                     rangeEndDate,
                                     includeCurrentWeek = true
                                 )
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 errorMessage = "生成失败：${e.localizedMessage}"
                             } finally {

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.calorietracker.data.AppDatabase
+import com.example.calorietracker.data.backup.AutoBackupResult
 import com.example.calorietracker.data.backup.BackupManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         checkAutoBackup()
     }
 
-    private fun checkAutoBackup() {
+    /** 启动时及获得存储权限后调用：今天还没成功写入本机备份时执行一次自动备份。 */
+    fun checkAutoBackup() {
         val lastTime = backupManager.getAutoBackupTime()
         _lastAutoBackupTime.value = formatTime(lastTime)
         
@@ -59,9 +61,14 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     fun performAutoBackup() {
         viewModelScope.launch {
             try {
-                val success = backupManager.performAutoBackup()
+                val result = backupManager.performAutoBackup()
                 _lastAutoBackupTime.value = formatTime(backupManager.getAutoBackupTime())
-                if (!success) _status.value = "自动备份未能写入下载目录，下次启动会重试"
+                when (result) {
+                    AutoBackupResult.LOCAL_ONLY -> _status.value = "自动备份未能写入下载目录，下次启动会重试"
+                    AutoBackupResult.SKIPPED_SUSPENDED -> _status.value = "数据已清空，自动备份已暂停：恢复备份或手动备份后恢复"
+                    AutoBackupResult.FAILED -> _status.value = "自动备份失败: ${backupManager.lastError ?: "未知错误"}"
+                    AutoBackupResult.EXPORTED, AutoBackupResult.SKIPPED_EMPTY -> Unit
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _status.value = "自动备份失败: ${e.localizedMessage ?: "未知错误"}"
@@ -90,8 +97,14 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _isLoading.value = true
             _status.value = "正在备份到下载目录..."
             try {
-                val data = backupManager.performAutoBackup() // Re-use auto backup logic which includes export
-                _status.value = if (data) "备份成功: MeowFit_AutoBackup.zip" else "备份失败：${backupManager.lastError ?: "无法写入目标文件"}"
+                // Re-use auto backup logic which includes export; a user tap also lifts the post-clear suspension.
+                _status.value = when (backupManager.performAutoBackup(userRequested = true)) {
+                    AutoBackupResult.EXPORTED -> "备份成功: Download/MeowFit/MeowFit_AutoBackup.zip"
+                    AutoBackupResult.LOCAL_ONLY -> "已保存本机备份，但未能写入下载目录：${backupManager.lastError ?: "请检查存储权限"}"
+                    AutoBackupResult.SKIPPED_EMPTY -> "当前没有可备份的记录，已保留原有备份"
+                    AutoBackupResult.SKIPPED_SUSPENDED, AutoBackupResult.FAILED ->
+                        "备份失败：${backupManager.lastError ?: "无法写入目标文件"}"
+                }
                 // Update last auto backup time since we ran it
                 _lastAutoBackupTime.value = formatTime(backupManager.getAutoBackupTime())
             } catch (e: Exception) {

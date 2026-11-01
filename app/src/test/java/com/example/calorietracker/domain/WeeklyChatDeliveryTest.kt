@@ -124,6 +124,23 @@ class WeeklyChatDeliveryTest {
         assertEquals(2, requests)
     }
 
+    @Test fun blankReplyIsNotSavedAndCanBeRequestedAgain() = runBlocking {
+        var requests = 0
+        val stored = mutableListOf<WeeklyChatTurn>()
+        val chat = delivery(save = { stored += it }, request = { _, _, _ -> if (++requests == 1) "  \n" else "answer" })
+        yield()
+        chat.updateDraft("hello")
+        chat.send("context", 60f)
+        yield()
+        assertEquals(listOf("user"), stored.map { it.role })
+        assertEquals(WeeklyChatFailure.REQUEST, chat.state.value.failure)
+        assertNull(chat.state.value.pendingReply)
+        chat.retryRequest()
+        yield()
+        assertEquals(listOf("user", "assistant"), stored.map { it.role })
+        assertEquals("answer", stored.last().content)
+    }
+
     @Test fun failedLoadBlocksSendingUntilReloadSucceeds() = runBlocking {
         var failed = true
         var requests = 0

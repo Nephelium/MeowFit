@@ -46,3 +46,13 @@ Room 当前版本为 18。17→18 添加 user_profile.medicationIds 与 daily_re
 - `WeeklyAnalysisPolicy` 以饮食与运动日期的并集判断两天门槛。
 - `ProfileSetupScreen` 等待提交结果，失败保留表单；`MainViewModel.saveProfile` 在短暂非取消提交中返回结果。
 - `WeeklyChatDelivery` 管理加载、草稿、请求和保存重试，由活动级 `AiViewModel` 按周持有。回复保存失败只重试该回复的持久化，Repository 按周、时间戳、角色与内容进行事务内幂等写入。重新分析先关闭旧周对话任务，阻止迟到回复重新写回；页面重入在无待保存内容时同步最新历史。未保存回复会保留在当前应用进程的内存中，强制结束进程前仍需完成保存。
+
+## 2.1.2 备份与图片导入
+
+- `BitmapUtils` 的仅读尺寸解码按 `outWidth/outHeight` 判断成功，不再把系统按设计返回的 null 当作失败；URI 图片导入恢复。
+- `AutoBackupPolicy` 决定自动备份是否写入：没有用户数据一律跳过；`clearAllDataAndCache` 写入 `backup_prefs.auto_backup_suspended`，恢复成功或用户主动备份后解除。该偏好不参与系统备份。下载目录轮换保留 `MeowFit_AutoBackup_previous.zip`，并清理本应用遗留的 staging 项。重装后原文件名属于旧安装，MediaStore 会把新文件命名为 `MeowFit_AutoBackup (n).zip`；这些本次安装拥有的改名副本同样视为最新一份参与轮换，多余副本删除，旧安装的文件不受影响。
+- 恢复先把输入写入 `files/backups` 临时文件，再逐条目流式解压到同分区暂存目录；合并后删除未被任何记录引用的恢复图片，以及同 ID 条目替换下来的本机旧图。备份未带图片时保留本机仍存在的条目图片。只含条目的日期以 IGNORE 补建日记录，不覆盖已有体重、饮水和睡眠。
+- 对话判重在同一范围（全局或某一周）内按时间、角色和原文比较；恢复时跳过空白对话，校验不再因空白内容拒绝整份备份。`WeeklyChatDelivery` 与 `AiService.sendPlainChat` 拒绝空白回复。
+- `DailyTotals` 是每日汇总的唯一计算口径，Repository 与恢复共用；净热量由未取整的摄入和消耗相减后取整。
+- `WeeklyAnalysisPolicy.automaticRange` 限定分析页自动补生成为上一个完整周；范围生成仍由用户手动触发。
+- `MedicationPolicy.overdue` 用同一份药单的时间与打卡状态计算服药提醒。

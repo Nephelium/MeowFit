@@ -8,7 +8,6 @@ import com.example.calorietracker.domain.MedicationPolicy
 import com.example.calorietracker.domain.BodyWeightPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
-import kotlin.math.roundToInt
 
 class CalorieRepository(
     private val database: AppDatabase,
@@ -271,25 +270,6 @@ class CalorieRepository(
     }
 
     private suspend fun updateDailyTotalsInTransaction(date: String) {
-        val items = recordDao.getItemsForDateSync(date)
-        val totalIntake = items.filter { it.type == "food" }.sumOf { it.calories }
-        val totalBurned = items.filter { it.type == "exercise" }.sumOf { it.calories }
-        
-        // Calculate Macros
-        val totalCarbs = items.filter { it.type == "food" }.sumOf { it.carbs }
-        val totalProtein = items.filter { it.type == "food" }.sumOf { it.protein }
-        val totalFat = items.filter { it.type == "food" }.sumOf { it.fat }
-        
-        val net = totalIntake - totalBurned
-
-        recordDao.updateCalculatedTotals(
-            date = date,
-            totalIntake = totalIntake.roundToInt(),
-            totalBurned = totalBurned.roundToInt(),
-            netCalories = net.roundToInt(),
-            totalCarbs = totalCarbs.roundToInt(),
-            totalProtein = totalProtein.roundToInt(),
-            totalFat = totalFat.roundToInt()
-        )
+        recordDao.updateTotals(date, DailyTotals.from(recordDao.getItemsForDateSync(date)))
     }
 }

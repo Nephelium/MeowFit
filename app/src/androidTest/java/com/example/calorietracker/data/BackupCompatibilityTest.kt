@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.calorietracker.data.backup.AutoBackupResult
 import com.example.calorietracker.data.backup.BackupManager
+import com.example.calorietracker.util.AppImageStore
+import com.example.calorietracker.util.ImageStorageUtils
 import com.example.calorietracker.data.ai.AiService
 import com.example.calorietracker.domain.MedicationPolicy
 import kotlinx.coroutines.*
@@ -67,6 +70,64 @@ class BackupCompatibilityTest {
         assertFalse(manager.restoreFromUri(Uri.fromFile(target)))
         assertEquals("Test", db.userDao().getUserProfileSync()!!.name)
         assertTrue(db.recordDao().getAllCalorieItemsSync().isEmpty())
+    }
+
+    @Test fun repeatedRestoreDoesNotDuplicateChatsOrLeakImages() = runBlocking {
+        val repo = CalorieRepository(db, context)
+        repo.saveUserProfile(testProfile())
+        val imageDir = ImageStorageUtils.getImageDir(context)
+        val chatDir = AppImageStore.chatDirectory(context)
+        val recordImage = File(imageDir, "test_${UUID.randomUUID()}.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val chatImage = File(chatDir, "test_${UUID.randomUUID()}.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        try {
+            repo.addRecordItem(CalorieItemEntity(id = "photo", date = "2026-09-02", type = "food", name = "面包",
+                calories = 200.0, time = "08:00", imageUrl = recordImage.absolutePath, createdAt = "test"))
+            // AI 回复常带首尾换行；周报空白回复来自旧版本，不得让整份备份失效。
+            db.aiDao().insertMessage(AiChatMessageEntity(role = "assistant", content = "回复\n",
+                imageUrl = Uri.fromFile(chatImage).toString(), timestamp = 1L))
+            db.aiDao().insertMessage(AiChatMessageEntity(role = "assistant", content = "", weekStartDate = "2026-08-31", timestamp = 2L))
+            val target = file("zip")
+            assertTrue(manager.lastError, manager.performManualBackup(Uri.fromFile(target)))
+            val recordFiles = imageDir.listFiles()!!.count { it.isFile }
+            val chatFiles = chatDir.listFiles()!!.count { it.isFile }
+
+            repeat(2) { assertTrue(manager.lastError, manager.restoreFromUri(Uri.fromFile(target))) }
+
+            assertEquals(recordFiles, imageDir.listFiles()!!.count { it.isFile })
+            assertEquals(chatFiles, chatDir.listFiles()!!.count { it.isFile })
+            assertEquals(2, db.aiDao().getAllMessagesSync().size)
+            assertTrue(File(db.recordDao().getItemById("photo")!!.imageUrl!!).isFile)
+            assertTrue(chatImage.isFile)
+        } finally {
+            db.recordDao().getAllCalorieItemsSync().forEach { ImageStorageUtils.deleteRecordImage(context, it.imageUrl) }
+            recordImage.delete()
+            chatImage.delete()
+        }
+    }
+
+    @Test fun itemOnlyBackupKeepsExistingDailyValues() = runBlocking {
+        CalorieRepository(db, context).updateWater("2026-09-03", 800)
+        val target = zip("""{"version":7,"calorieItems":[{"id":"apple","date":"2026-09-03","type":"food","name":"苹果","calories":52}]}""")
+        assertTrue(manager.lastError, manager.restoreFromUri(Uri.fromFile(target)))
+        val record = db.recordDao().getDailyRecordSync("2026-09-03")!!
+        assertEquals(800, record.totalWater)
+        assertEquals(52, record.totalIntake)
+    }
+
+    @Test fun autoBackupSkipsEmptyDataAndStaysSuspendedAfterClear() = runBlocking {
+        try {
+            manager.setAutoBackupSuspended(false)
+            assertEquals(AutoBackupResult.SKIPPED_EMPTY, manager.performAutoBackup())
+            manager.clearAllDataAndCache() // 部分缓存清理失败不影响暂停标记
+            assertTrue(manager.isAutoBackupSuspended())
+            CalorieRepository(db, context).updateWater("2026-09-04", 300)
+            assertEquals(AutoBackupResult.SKIPPED_SUSPENDED, manager.performAutoBackup())
+            val backup = zip("""{"version":7,"dailyRecords":[{"date":"2026-09-05","totalWater":100}]}""")
+            assertTrue(manager.lastError, manager.restoreFromUri(Uri.fromFile(backup)))
+            assertFalse(manager.isAutoBackupSuspended())
+        } finally {
+            manager.setAutoBackupSuspended(false)
+        }
     }
 
     @Test fun restoredPromptsAreObservedByLiveService() = runBlocking {

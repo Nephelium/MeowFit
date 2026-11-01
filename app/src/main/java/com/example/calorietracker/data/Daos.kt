@@ -80,6 +80,9 @@ interface RecordDao {
     @Query("DELETE FROM calorie_items WHERE id = :id")
     suspend fun deleteItemById(id: String)
 
+    @Query("SELECT COUNT(*) FROM calorie_items WHERE imageUrl = :path")
+    suspend fun countItemsWithImage(path: String): Int
+
     @Query(
         """
         UPDATE daily_records SET

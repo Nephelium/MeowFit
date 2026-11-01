@@ -32,4 +32,14 @@ class MedicationPolicyTest {
         assertEquals(listOf("a", "b", "c"), updated.first.map { it.id })
         assertEquals("1,1,0", updated.second)
     }
+
+    @Test fun overdueUsesEachMedicineOwnTimeAndTakenFlag() {
+        val medicines = listOf(
+            MedicationDefinition("a", "甲", "08:00"), MedicationDefinition("b", "乙", ""),
+            MedicationDefinition("c", "丙", "12:30"), MedicationDefinition("d", "丁", "bad")
+        )
+        assertEquals(listOf("c"), MedicationPolicy.overdue(medicines, listOf(true, false, false, false), 12 * 60 + 30).map { it.id })
+        assertEquals(listOf("a"), MedicationPolicy.overdue(medicines, emptyList(), 9 * 60).map { it.id })
+        assertTrue(MedicationPolicy.overdue(medicines, emptyList(), 7 * 60).isEmpty())
+    }
 }

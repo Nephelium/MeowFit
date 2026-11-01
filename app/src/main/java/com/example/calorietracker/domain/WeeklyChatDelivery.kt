@@ -106,6 +106,8 @@ class WeeklyChatDelivery(
     private suspend fun requestAndSave(payload: Request) {
         val content = request(payload.context, payload.history, payload.weight)
         currentCoroutineContext().ensureActive()
+        // 空白回复不能落库：它对用户没有意义，且会让备份中的对话记录无效。
+        check(content.isNotBlank()) { "AI 返回了空回复，请重试" }
         val reply = WeeklyChatTurn("assistant", content)
         pendingRequest = null
         mutableState.update { it.copy(messages = it.messages + reply, pendingReply = reply) }

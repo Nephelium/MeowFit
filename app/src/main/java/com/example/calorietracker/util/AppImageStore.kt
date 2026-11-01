@@ -72,7 +72,7 @@ object AppImageStore {
         )
     }
 
-    private fun fileFromStoredUri(value: String): File? = runCatching {
+    fun fileFromStoredUri(value: String): File? = runCatching {
         val uri = Uri.parse(value)
         when (uri.scheme) {
             "file" -> uri.path?.let(::File)
@@ -81,7 +81,7 @@ object AppImageStore {
         }
     }.getOrNull()
 
-    private fun isChildOf(file: File, directory: File): Boolean = runCatching {
+    fun isChildOf(file: File, directory: File): Boolean = runCatching {
         val parent = directory.canonicalPath + File.separator
         file.canonicalPath.startsWith(parent)
     }.getOrDefault(false)

@@ -27,6 +27,16 @@ class WeeklyAnalysisPolicyTest {
     }
 
     @Test
+    fun automaticRangeCoversOnlyPreviousCompleteWeek() {
+        val (start, end) = WeeklyAnalysisPolicy.automaticRange(LocalDate.of(2026, 8, 19))
+        assertEquals(LocalDate.of(2026, 8, 10), start)
+        assertEquals(LocalDate.of(2026, 8, 16), end)
+        val (mondayStart, mondayEnd) = WeeklyAnalysisPolicy.automaticRange(LocalDate.of(2026, 8, 17))
+        assertEquals(LocalDate.of(2026, 8, 10), mondayStart)
+        assertEquals(LocalDate.of(2026, 8, 16), mondayEnd)
+    }
+
+    @Test
     fun manualGenerationMayIncludeCurrentWeek() {
         val today = LocalDate.of(2026, 8, 19)
 

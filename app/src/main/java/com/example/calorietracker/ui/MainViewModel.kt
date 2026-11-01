@@ -290,45 +290,23 @@ class MainViewModel(private val repository: CalorieRepository) : ViewModel() {
                 val profile = repository.userProfile.first() ?: return@launch
                 if (!profile.medicationEnabled || profile.medications.isBlank()) return@launch
                 
-                val meds = profile.medications.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                val times = profile.medicationTimes.split(",").map { it.trim() }
-                
                 val today = CalorieUtils.getTodayString()
                 val record = repository.getDailyRecord(today).first()
                 val medicationState = medicationPresentation(profile, record, today)
-                val taken = medicationState.taken.map { if (it) "1" else "0" }
-                
+
                 val now = java.util.Calendar.getInstance()
-                val currentHour = now.get(java.util.Calendar.HOUR_OF_DAY)
-                val currentMinute = now.get(java.util.Calendar.MINUTE)
-                val currentTimeMinutes = currentHour * 60 + currentMinute
-                
-                val overdueNames = mutableListOf<String>()
-                val overdueIndices = mutableListOf<Int>()
-                
-                for (i in meds.indices) {
-                    val timeStr = times.getOrElse(i) { "" }
-                    if (timeStr.isBlank()) continue
-                    val parts = timeStr.split(":")
-                    if (parts.size != 2) continue
-                    val medHour = parts[0].toIntOrNull() ?: continue
-                    val medMinute = parts[1].toIntOrNull() ?: continue
-                    val medTimeMinutes = medHour * 60 + medMinute
-                    
-                    val isTaken = taken.getOrElse(i) { "0" } == "1"
-                    
-                    if (currentTimeMinutes >= medTimeMinutes && !isTaken) {
-                        overdueNames.add(meds[i])
-                        overdueIndices.add(i)
-                    }
-                }
-                
+                val currentTimeMinutes = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+                // 药名、时间与打卡状态都来自同一份药单，避免分别解析字符串导致下标错位。
+                val overdue = com.example.calorietracker.domain.MedicationPolicy
+                    .overdue(medicationState.medicines, medicationState.taken, currentTimeMinutes)
+                val overdueNames = overdue.map { it.name }
+
                 if (overdueNames.isNotEmpty()) {
                     _medicationReminder.value = MedicationReminderState(
                         show = true,
                         medicationNames = overdueNames,
                         date = today,
-                        medicationIds = overdueIndices.map { medicationState.medicines[it].id }.toSet()
+                        medicationIds = overdue.map { it.id }.toSet()
                     )
                 }
             } catch (error: Exception) {

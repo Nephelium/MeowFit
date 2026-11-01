@@ -216,51 +216,37 @@ open class AiService(context: Context) {
     open suspend fun sendMessageWithImage(text: String, bitmaps: List<Bitmap>, userWeight: Float, history: List<ChatMessage> = emptyList()): AiResponse = withContext(Dispatchers.IO) {
         val config = getConfig()
         if (config.apiKey.isBlank()) throw Exception("API Key is missing")
-        
+
         // Use custom prompt if available, otherwise default
         val basePrompt = config.customChatPrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_CHAT_PROMPT
-        
+
         // Append user context dynamically
         val systemPrompt = "$basePrompt\n\n$RECORD_JSON_PROTOCOL\n\n当前用户体重: ${userWeight}kg。"
 
-        val actualMax = if (config.maxContext >= 21) Int.MAX_VALUE else config.maxContext
+        val actualMax = if (config.maxContext >= 21) Int.MAX_VALUE else config.maxContext.coerceAtLeast(0)
         val contextMessages = history.takeLast(actualMax).map { msg ->
             mapOf("role" to msg.role, "content" to msg.content)
         }
-        
+
         val messages = mutableListOf<Map<String, Any>>()
         messages.add(mapOf("role" to "system", "content" to systemPrompt))
         messages.addAll(contextMessages)
-        
+
         if (bitmaps.isNotEmpty()) {
             val contentList = mutableListOf<Map<String, Any>>()
             contentList.add(mapOf("type" to "text", "text" to text))
-            
+
             bitmaps.forEach { bitmap ->
                 val base64Image = encodeImage(bitmap)
                 contentList.add(mapOf("type" to "image_url", "image_url" to mapOf("url" to "data:image/jpeg;base64,$base64Image")))
             }
-            
+
             messages.add(mapOf("role" to "user", "content" to contentList))
         } else {
             messages.add(mapOf("role" to "user", "content" to text))
         }
 
-        withContext(Dispatchers.IO) {
-            val requestBody = mapOf(
-                "model" to config.modelName,
-                "messages" to messages
-            )
-            val jsonBody = gson.toJson(requestBody)
-            val request = Request.Builder()
-                .url(if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions")
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .post(jsonBody.toRequestBody(jsonMediaType))
-                .build()
-
-            executeRequest(request)
-        }
+        executeRequest(chatCompletionsRequest(config, mapOf("model" to config.modelName, "messages" to messages)))
     }
 
     suspend fun analyzeImage(bitmaps: List<Bitmap>, userWeight: Float, notes: String? = null): AiResponse {
@@ -268,7 +254,7 @@ open class AiService(context: Context) {
         if (config.apiKey.isBlank()) throw Exception("API Key is missing")
 
         val basePrompt = config.customImagePrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_IMAGE_PROMPT
-        
+
         var prompt = "$basePrompt\n\n$RECORD_JSON_PROTOCOL\n\n当前用户信息:"
         prompt += "\n- 体重: ${userWeight}kg"
         if (!notes.isNullOrBlank()) {
@@ -281,28 +267,13 @@ open class AiService(context: Context) {
     suspend fun testConnection(config: AiConfig): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                // Use a simple chat completion request with max_tokens=1 to test auth and model access
-                val requestBody = mapOf(
+                // Use a simple chat completion request with max_tokens=5 to test auth and model access
+                val request = chatCompletionsRequest(config, mapOf(
                     "model" to config.modelName,
-                    "messages" to listOf(
-                        mapOf("role" to "user", "content" to "Hello")
-                    ),
+                    "messages" to listOf(mapOf("role" to "user", "content" to "Hello")),
                     "max_tokens" to 5
-                )
-                
-                val jsonBody = gson.toJson(requestBody)
-                // Ensure proper URL construction
-                val url = if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions"
-                
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Authorization", "Bearer ${config.apiKey}")
-                    .post(jsonBody.toRequestBody(jsonMediaType))
-                    .build()
-
-                client.newCall(request).awaitResponse().use { response ->
-                    response.isSuccessful
-                }
+                ))
+                client.newCall(request).awaitResponse().use { response -> response.isSuccessful }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -316,28 +287,17 @@ open class AiService(context: Context) {
         return withContext(Dispatchers.IO) {
             val contentList = mutableListOf<Map<String, Any>>()
             contentList.add(mapOf("type" to "text", "text" to prompt))
-            
+
             bitmaps.forEach { bitmap ->
                 val base64Image = encodeImage(bitmap)
                 contentList.add(mapOf("type" to "image_url", "image_url" to mapOf("url" to "data:image/jpeg;base64,$base64Image")))
             }
-            
-            val requestBody = mapOf(
-                "model" to config.modelName, 
-                "messages" to listOf(
-                    mapOf("role" to "user", "content" to contentList) // Use User role for prompt + images
-                )
-            )
 
-            val jsonBody = gson.toJson(requestBody)
-            val request = Request.Builder()
-                .url(if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions")
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .post(jsonBody.toRequestBody(jsonMediaType))
-                .build()
-
-            executeRequest(request)
+            // Use User role for prompt + images
+            executeRequest(chatCompletionsRequest(config, mapOf(
+                "model" to config.modelName,
+                "messages" to listOf(mapOf("role" to "user", "content" to contentList))
+            )))
         }
     }
 
@@ -347,36 +307,46 @@ open class AiService(context: Context) {
         return masked.take(500)
     }
 
-    private suspend fun executeRequest(request: Request): AiResponse {
+    /** OpenAI-compatible chat/completions 请求的唯一构造入口。 */
+    private fun chatCompletionsRequest(config: AiConfig, body: Map<String, Any>): Request =
+        Request.Builder()
+            .url(if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions")
+            .header("Authorization", "Bearer ${config.apiKey}")
+            .header("Content-Type", "application/json")
+            .post(gson.toJson(body).toRequestBody(jsonMediaType))
+            .build()
+
+    /** 发送请求并取出第一条回复的文本；没有 choices 或 content 为 null 时返回 null。 */
+    private suspend fun requestMessageContent(request: Request): String? =
         client.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) {
-                // Try to read error body
                 val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
-                throw Exception("API Error: ${response.code} ${response.message} - $errorBody")
+                val reason = response.message.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                throw Exception("API Error: ${response.code}$reason - $errorBody")
             }
-            
             val responseBody = response.body?.string() ?: throw Exception("Empty response")
-            
-            val content = try {
-                // Parse OpenAI format more safely
-                val jsonObject = com.google.gson.JsonParser.parseString(responseBody).asJsonObject
-                val choices = jsonObject.getAsJsonArray("choices")
-                if (choices == null || choices.size() == 0) {
-                     return AiResponse(emptyList())
-                }
-                val message = choices.get(0).asJsonObject.getAsJsonObject("message")
-                if (!message.has("content") || message.get("content").isJsonNull) {
-                    return AiResponse(emptyList())
-                }
-                message.get("content").asString
+            try {
+                val choices = com.google.gson.JsonParser.parseString(responseBody).asJsonObject.getAsJsonArray("choices")
+                val message = choices?.takeIf { it.size() > 0 }?.get(0)?.asJsonObject?.getAsJsonObject("message")
+                message?.get("content")?.takeUnless { it.isJsonNull }?.asString
             } catch (e: Exception) {
                 throw Exception("Failed to parse response structure: ${e.localizedMessage}")
             }
-
-            if (content.isBlank()) return AiResponse(emptyList())
-            return AiResponseParser.parse(content)
         }
+
+    /** 记录协议请求：空回复视为没有识别到记录。 */
+    private suspend fun executeRequest(request: Request): AiResponse {
+        val content = requestMessageContent(request)
+        return if (content.isNullOrBlank()) AiResponse(emptyList()) else AiResponseParser.parse(content)
     }
+
+    /** 纯文本对话请求：空回复无法展示也不应保存，直接作为可重试的失败。 */
+    private suspend fun requestNonBlankText(config: AiConfig, messages: List<Map<String, String>>): String =
+        withContext(Dispatchers.IO) {
+            requestMessageContent(chatCompletionsRequest(config, mapOf("model" to config.modelName, "messages" to messages)))
+                ?.takeIf { it.isNotBlank() }
+                ?: throw Exception("AI 返回了空回复，请重试")
+        }
 
     suspend fun sendPlainChat(
         messages: List<Map<String, String>>,
@@ -397,33 +367,7 @@ open class AiService(context: Context) {
         val allMessages = listOfNotNull(systemMessage) + conversationalMessages
         if (allMessages.isEmpty()) throw IllegalArgumentException("聊天上下文为空")
 
-        return withContext(Dispatchers.IO) {
-            val jsonBody = gson.toJson(mapOf("model" to config.modelName, "messages" to allMessages))
-            val request = Request.Builder()
-                .url(if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions")
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .post(jsonBody.toRequestBody(jsonMediaType))
-                .build()
-
-            client.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) {
-                    val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
-                    throw Exception("API Error: ${response.code} - $errorBody")
-                }
-                val responseBody = response.body?.string() ?: throw Exception("Empty response")
-                val jsonObject = com.google.gson.JsonParser.parseString(responseBody).asJsonObject
-                val choices = jsonObject.getAsJsonArray("choices")
-                if (choices == null || choices.size() == 0) {
-                    throw Exception("No choices in response")
-                }
-                val msg = choices.get(0).asJsonObject.getAsJsonObject("message")
-                if (msg == null || !msg.has("content") || msg.get("content").isJsonNull) {
-                    throw Exception("Empty content in response")
-                }
-                msg.get("content").asString
-            }
-        }
+        return requestNonBlankText(config, allMessages)
     }
 
     suspend fun generateWeeklyAnalysis(weeklyDataText: String): String {
@@ -431,42 +375,10 @@ open class AiService(context: Context) {
         if (config.apiKey.isBlank()) throw Exception("API Key is missing")
 
         val basePrompt = config.customAnalysisPrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_ANALYSIS_PROMPT
-
-        return withContext(Dispatchers.IO) {
-            val messages = listOf(
-                mapOf("role" to "system", "content" to basePrompt),
-                mapOf("role" to "user", "content" to weeklyDataText)
-            )
-            val requestBody = mapOf(
-                "model" to config.modelName,
-                "messages" to messages
-            )
-            val jsonBody = gson.toJson(requestBody)
-            val request = Request.Builder()
-                .url(if (config.baseUrl.endsWith("/")) "${config.baseUrl}chat/completions" else "${config.baseUrl}/chat/completions")
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .post(jsonBody.toRequestBody(jsonMediaType))
-                .build()
-
-            client.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) {
-                    val errorBody = sanitizeErrorBody(response.body?.string() ?: "No error body")
-                    throw Exception("API Error: ${response.code} - $errorBody")
-                }
-                val responseBody = response.body?.string() ?: throw Exception("Empty response")
-                val jsonObject = com.google.gson.JsonParser.parseString(responseBody).asJsonObject
-                val choices = jsonObject.getAsJsonArray("choices")
-                if (choices == null || choices.size() == 0) {
-                    throw Exception("No choices in response")
-                }
-                val message = choices.get(0).asJsonObject.getAsJsonObject("message")
-                if (message == null || !message.has("content") || message.get("content").isJsonNull) {
-                    throw Exception("Empty content in response")
-                }
-                message.get("content").asString
-            }
-        }
+        return requestNonBlankText(config, listOf(
+            mapOf("role" to "system", "content" to basePrompt),
+            mapOf("role" to "user", "content" to weeklyDataText)
+        ))
     }
 
     fun encodeImage(bitmap: Bitmap): String {

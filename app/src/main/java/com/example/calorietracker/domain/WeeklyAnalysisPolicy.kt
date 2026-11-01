@@ -14,6 +14,12 @@ object WeeklyAnalysisPolicy {
     fun latestClosedWeekMonday(today: LocalDate): LocalDate =
         weekMonday(today).minusWeeks(1)
 
+    /** 进入分析页时自动补生成的范围：只含上一个完整周，与同意弹窗的说明一致。 */
+    fun automaticRange(today: LocalDate): Pair<LocalDate, LocalDate> {
+        val monday = latestClosedWeekMonday(today)
+        return monday to monday.plusDays(6)
+    }
+
     fun eligibleEndMonday(
         requestedEnd: LocalDate,
         today: LocalDate,

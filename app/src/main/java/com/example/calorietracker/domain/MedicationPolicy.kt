@@ -47,6 +47,21 @@ object MedicationPolicy {
         return display.map { byId[it.id] == true }
     }
 
+    /** 已到服药时间且尚未打卡的药品；药品与打卡状态按同一份目录的下标对应。 */
+    fun overdue(medicines: List<MedicationDefinition>, taken: List<Boolean>, minuteOfDay: Int): List<MedicationDefinition> =
+        medicines.filterIndexed { index, medicine ->
+            val scheduled = minuteOfDay(medicine.time) ?: return@filterIndexed false
+            minuteOfDay >= scheduled && !taken.getOrElse(index) { false }
+        }
+
+    private fun minuteOfDay(time: String): Int? {
+        val parts = time.trim().split(':')
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+        val minute = parts[1].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+        return hour * 60 + minute
+    }
+
     fun mergeTaken(snapshot: List<MedicationDefinition>, taken: String, display: List<MedicationDefinition>, values: List<Boolean>): Pair<List<MedicationDefinition>, String> {
         val merged = snapshot + display.filter { entry -> snapshot.none { it.id == entry.id } }
         val flags = takenFor(merged, snapshot, taken).toMutableList()

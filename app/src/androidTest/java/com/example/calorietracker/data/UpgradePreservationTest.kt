@@ -48,7 +48,8 @@ class UpgradePreservationTest {
     @Test fun phase02VerifyUpdatedVersion() = runBlocking {
         @Suppress("DEPRECATION")
         val installed = app.packageManager.getPackageInfo(app.packageName, 0)
-        assertEquals("2.1.1", installed.versionName)
+        // 版本号以 BuildConfig 为唯一来源；安装包必须是本次构建的版本。
+        assertEquals(com.example.calorietracker.BuildConfig.VERSION_NAME, installed.versionName)
         assertEquals("升级回归样例", app.database.userDao().getUserProfileSync()!!.name)
         val record = app.database.recordDao().getDailyRecordSync(date)!!
         assertEquals(67.85f, record.weight!!, 0f)
