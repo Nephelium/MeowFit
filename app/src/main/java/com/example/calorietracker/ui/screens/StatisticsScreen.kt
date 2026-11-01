@@ -78,7 +78,7 @@ fun StatisticsScreen(
     var previewImagePath by remember { mutableStateOf<String?>(null) }
     
     // Date navigation state (rememberSaveable：存储 timeInMillis，重建时恢复)
-    var currentCalendarMillis by rememberSaveable { mutableStateOf(Calendar.getInstance().timeInMillis) }
+    var currentCalendarMillis by rememberSaveable { mutableLongStateOf(Calendar.getInstance().timeInMillis) }
     val currentCalendar = remember(currentCalendarMillis) {
         Calendar.getInstance().apply { timeInMillis = currentCalendarMillis }
     }

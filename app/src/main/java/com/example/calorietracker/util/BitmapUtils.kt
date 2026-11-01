@@ -29,7 +29,9 @@ object BitmapUtils {
     ): Bitmap? {
         // 1) 读尺寸
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        val boundsStream = openStream() ?: return null
+        // 仅读尺寸时解码器正常返回 null，是否成功以 outWidth/outHeight 为准。
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         // 2) 采样解码

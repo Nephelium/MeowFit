@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -255,7 +256,7 @@ fun MainApp(
 
     // Nested scroll tracking for status bar blur
     val blurAmount by viewModel.scrollBlurAmount.collectAsState()
-    var cumulativeScroll by remember { mutableStateOf(0f) }
+    var cumulativeScroll by remember { mutableFloatStateOf(0f) }
     val scrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {

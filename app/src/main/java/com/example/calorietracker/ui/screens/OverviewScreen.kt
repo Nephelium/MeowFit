@@ -1099,16 +1099,11 @@ fun generateCalendarBitmap(
     val textWidth = (width - padding * 2).toInt()
     val alignment = android.text.Layout.Alignment.ALIGN_CENTER
 
-    val staticLayout = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-        android.text.StaticLayout.Builder.obtain(fullSubtitle, 0, fullSubtitle.length, textPaint, textWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, 1.2f)
-            .setIncludePad(false)
-            .build()
-    } else {
-        @Suppress("DEPRECATION")
-        android.text.StaticLayout(fullSubtitle, textPaint, textWidth, alignment, 1.2f, 0f, false)
-    }
+    val staticLayout = android.text.StaticLayout.Builder.obtain(fullSubtitle, 0, fullSubtitle.length, textPaint, textWidth)
+        .setAlignment(alignment)
+        .setLineSpacing(0f, 1.2f)
+        .setIncludePad(false)
+        .build()
 
     canvas.save()
     // Move Y up slightly to accommodate multiple lines, centered roughly where the single line was

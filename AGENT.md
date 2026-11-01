@@ -15,6 +15,8 @@
 - `app/src/test/`：纯 Kotlin 单元测试；`app/src/androidTest/`：Room 迁移、备份和截图类测试。
 - `docs/plans/`：已经确认的设计、生成提示词、实施计划与验证记录。
 - `scripts/`：项目内验证入口；不得修改系统环境或隐式选择连接的真机。
+- `app/src/main/res/mipmap-anydpi/`：最低 API 26 可用的基础自适应图标，`mipmap-anydpi-v33/` 保留 Android 13 主题图标覆盖。
+- `images/`：README 配图及保留的历史素材；`legacy-app-icon.png` 是不参与 APK 打包的旧图标原件。
 
 ## 数据兼容红线
 
