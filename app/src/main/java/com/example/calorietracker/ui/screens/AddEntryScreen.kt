@@ -657,7 +657,7 @@ fun ManualInputTab(
                                 SuggestionRow(
                                     name = nutritionItem.foodName,
                                     calories = nutritionItem.calories,
-                                    source = "官方",
+                                    source = "成分表参考",
                                     sourceColor = OfficialGreen,
                                     onCardColor = onCardColor,
                                     onClick = {
@@ -924,7 +924,7 @@ fun ManualInputTab(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            "📋 官方数据",
+                                            "成分表参考值",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = OfficialGreen,
                                             fontWeight = FontWeight.Bold

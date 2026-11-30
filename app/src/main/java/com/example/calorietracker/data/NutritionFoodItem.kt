@@ -1,7 +1,7 @@
 package com.example.calorietracker.data
 
 /**
- * Represents a food item from the official China Food Composition Table (6th Edition).
+ * Food composition reference values transcribed by a vision model (see NutritionDatabase).
  * All nutrition values are per 100g edible portion.
  */
 data class NutritionFoodItem(

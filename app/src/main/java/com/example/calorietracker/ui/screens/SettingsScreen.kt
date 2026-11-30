@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.example.calorietracker.data.UserProfileEntity
 import com.example.calorietracker.BuildConfig
 import com.example.calorietracker.domain.CalendarMetricId
+import com.example.calorietracker.domain.MedicationPolicy
 
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bedtime
@@ -1178,16 +1179,11 @@ fun MedicationDialog(
     textColor: Color,
     accentColor: Color
 ) {
-    val currentList = remember(currentMedications) {
-        if (currentMedications.isBlank()) mutableListOf<String>()
-        else currentMedications.split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+    val medicines = remember(currentMedications, currentMedicationTimes) {
+        mutableStateListOf<Pair<String, String>>().apply {
+            addAll(MedicationPolicy.catalog(currentMedications, currentMedicationTimes, "").map { it.name to it.time })
+        }
     }
-    val currentTimesList = remember(currentMedicationTimes) {
-        if (currentMedicationTimes.isBlank()) mutableListOf<String>()
-        else currentMedicationTimes.split(",").map { it.trim() }.toMutableList()
-    }
-    val medications = remember { mutableStateListOf<String>().apply { addAll(currentList) } }
-    val medicationTimes = remember { mutableStateListOf<String>().apply { addAll(currentTimesList) } }
     var newMedName by remember { mutableStateOf("") }
     var newMedTime by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1200,7 +1196,7 @@ fun MedicationDialog(
         titleContentColor = textColor,
         textContentColor = textColor,
         text = {
-            Column(modifier = Modifier.heightIn(max = 400.dp)) {
+            Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     "添加你每天需要服用的药品，可在首页打卡。",
                     style = MaterialTheme.typography.bodySmall,
@@ -1208,69 +1204,67 @@ fun MedicationDialog(
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
 
-                // Add new medication
+                OutlinedTextField(
+                    value = newMedName,
+                    onValueChange = { newMedName = it; error = null },
+                    label = { Text("药品名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = textColor.copy(alpha = 0.4f),
+                        focusedTextColor = textColor,
+                        unfocusedTextColor = textColor,
+                        cursorColor = accentColor
+                    )
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = newMedName,
-                        onValueChange = { newMedName = it; error = null },
-                        label = { Text("药品名称", maxLines = 1) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = accentColor,
-                            unfocusedBorderColor = textColor.copy(alpha = 0.4f),
-                            focusedTextColor = textColor,
-                            unfocusedTextColor = textColor,
-                            cursorColor = accentColor
-                        )
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = {
                             val cal = java.util.Calendar.getInstance()
                             android.app.TimePickerDialog(
                                 context,
                                 { _, hour, minute ->
-                                    newMedTime = String.format("%02d:%02d", hour, minute)
+                                    newMedTime = String.format(java.util.Locale.ROOT, "%02d:%02d", hour, minute)
                                 },
                                 cal.get(java.util.Calendar.HOUR_OF_DAY),
                                 cal.get(java.util.Calendar.MINUTE),
                                 true
                             ).show()
                         },
-                        modifier = Modifier.width(100.dp),
+                        modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f))
                     ) {
                         Text(
                             text = if (newMedTime.isBlank()) "时间" else newMedTime,
-                            color = if (newMedTime.isBlank()) textColor.copy(alpha = 0.6f) else accentColor,
+                            color = textColor,
                             maxLines = 1
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
                     Button(
                         onClick = {
                             val name = newMedName.trim()
                             if (name.isBlank()) {
                                 error = "请输入药品名称"
-                            } else if (medications.contains(name)) {
+                            } else if (',' in name) {
+                                error = "请将药品逐项添加，名称中不能含英文逗号"
+                            } else if (medicines.any { it.first == name }) {
                                 error = "该药品已存在"
                             } else {
-                                medications.add(name)
-                                medicationTimes.add(newMedTime.trim())
+                                medicines.add(name to newMedTime.trim())
                                 newMedName = ""
                                 newMedTime = ""
                                 error = null
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = Color.White
-                        ),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor,
+                            contentColor = getContentColorForBackground(accentColor)),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("添加")
@@ -1288,15 +1282,14 @@ fun MedicationDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // List existing medications
-                if (medications.isEmpty()) {
+                if (medicines.isEmpty()) {
                     Text(
                         "还没有添加药品",
                         style = MaterialTheme.typography.bodyMedium,
                         color = textColor.copy(alpha = 0.5f)
                     )
                 } else {
-                    medications.forEachIndexed { index, med ->
-                        val time = medicationTimes.getOrElse(index) { "" }
+                    medicines.forEachIndexed { index, (med, time) ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1328,14 +1321,13 @@ fun MedicationDialog(
                                 }
                                 IconButton(
                                     onClick = {
-                                        medications.removeAt(index)
-                                        if (index < medicationTimes.size) medicationTimes.removeAt(index)
+                                        medicines.removeAt(index)
                                     },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "删除",
+                                        contentDescription = "移除$med",
                                         tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1349,11 +1341,11 @@ fun MedicationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(medications.joinToString(","), medicationTimes.joinToString(","))
+                    onConfirm(medicines.joinToString(",") { it.first }, medicines.joinToString(",") { it.second })
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
-                    contentColor = Color.White
+                    contentColor = getContentColorForBackground(accentColor)
                 )
             ) {
                 Text("保存")

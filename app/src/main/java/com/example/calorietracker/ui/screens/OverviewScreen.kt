@@ -116,7 +116,7 @@ private fun parseDate(date: String?): ParsedDate? {
 
 private fun toCanonicalDate(date: String?): String? {
     val parsed = parseDate(date) ?: return null
-    return String.format("%04d-%02d-%02d", parsed.year, parsed.month, parsed.day)
+    return String.format(java.util.Locale.US, "%04d-%02d-%02d", parsed.year, parsed.month, parsed.day)
 }
 
 private fun normalizeWeightForCalendar(weight: Float): Float {
@@ -512,9 +512,9 @@ fun OverviewScreen(
             // 像素猫手账横幅：副标题动态显示本期记录天数
             val journalSubtitle = remember(recordMap, selectedYear, selectedMonth) {
                 val prefix = if (selectedMonth == null) {
-                    String.format("%04d-", selectedYear)
+                    String.format(java.util.Locale.US, "%04d-", selectedYear)
                 } else {
-                    String.format("%04d-%02d-", selectedYear, selectedMonth!! + 1)
+                    String.format(java.util.Locale.US, "%04d-%02d-", selectedYear, selectedMonth!! + 1)
                 }
                 val days = recordMap.keys.count { it.startsWith(prefix) }
                 if (days > 0) "本期已记录 $days 天，继续保持喵~" else "还没有记录，今天开始打卡喵~"
@@ -704,6 +704,7 @@ fun OverviewTopBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 390f
     CenterAlignedTopAppBar(
         modifier = modifier,
         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -718,9 +719,9 @@ fun OverviewTopBar(
                             onMonthChange(selectedMonth - 1)
                         }
                     }) {
-                        Icon(Icons.Default.ChevronLeft, "Prev Month", tint = accentColor)
+                        Icon(Icons.Default.ChevronLeft, "上个月", tint = titleContentColor)
                     }
-                    Text("${selectedYear}年 ${selectedMonth + 1}月", fontWeight = FontWeight.Bold)
+                    Text(if (compact) "$selectedYear/${selectedMonth + 1}" else "${selectedYear}年 ${selectedMonth + 1}月", maxLines = 1, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = titleContentColor)
                     IconButton(onClick = {
                         if (selectedMonth == 11) {
                             onYearChange(selectedYear + 1)
@@ -729,7 +730,7 @@ fun OverviewTopBar(
                             onMonthChange(selectedMonth + 1)
                         }
                     }) {
-                        Icon(Icons.Default.ChevronRight, "Next Month", tint = accentColor)
+                        Icon(Icons.Default.ChevronRight, "下个月", tint = titleContentColor)
                     }
                 }
             } else {
@@ -748,9 +749,9 @@ fun OverviewTopBar(
             if (selectedMonth != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBackToYear) {
-                        Icon(Icons.Default.ChevronLeft, "Back", tint = accentColor)
+                        Icon(Icons.Default.ChevronLeft, if (selectedMonth != null) "切换年视图" else "切换月视图", tint = titleContentColor)
                     }
-                    Text(
+                    if (!compact) Text(
                         text = "年视图",
                         style = MaterialTheme.typography.bodySmall,
                         color = titleContentColor.copy(alpha = 0.7f),
@@ -761,9 +762,9 @@ fun OverviewTopBar(
                 // Year View: Show Back to Month View
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBackToMonth) {
-                        Icon(Icons.Default.ChevronLeft, "Back", tint = accentColor)
+                        Icon(Icons.Default.ChevronLeft, if (selectedMonth != null) "切换年视图" else "切换月视图", tint = titleContentColor)
                     }
-                    Text(
+                    if (!compact) Text(
                         text = "月视图",
                         style = MaterialTheme.typography.bodySmall,
                         color = titleContentColor.copy(alpha = 0.7f),
@@ -774,7 +775,7 @@ fun OverviewTopBar(
         },
         actions = {
             IconButton(onClick = onShare) {
-                Icon(Icons.Default.Share, "Share", tint = accentColor)
+                Icon(Icons.Default.Share, "分享日历", tint = titleContentColor)
             }
         },
         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -1259,7 +1260,7 @@ fun generateCalendarBitmap(
                     val x = startX + c * (yearViewDaySize + cellGap)
                     val y = gridOffsetY + r * (yearViewDaySize + cellGap)
                     
-                    val dateStr = String.format("%04d-%02d-%02d", year, mIndex + 1, day)
+                    val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", year, mIndex + 1, day)
                     val record = recordMap[dateStr]
                     
                     val value = when (metric) {
@@ -1379,7 +1380,7 @@ fun generateCalendarBitmap(
             val x = padding + c * (monthViewDaySize + cellGap)
             val y = currentY + r * (monthViewDaySize + cellGap)
             
-            val dateStr = String.format("%04d-%02d-%02d", year, month + 1, day)
+            val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, day)
             val record = recordMap[dateStr]
             
             val value = when (metric) {
@@ -1962,7 +1963,7 @@ fun MonthCalendarMini(
                         val day = index - startOffset + 1
                         
                         if (day in 1..daysInMonth) {
-                            val dateStr = String.format("%04d-%02d-%02d", year, month + 1, day)
+                            val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, day)
                             val record = recordMap[dateStr]
                             
                             val value = when (metric) {
@@ -2141,7 +2142,7 @@ fun MonthHeatmapView(
                         val day = index - startOffset + 1
                         
                         if (day in 1..daysInMonth) {
-                            val dateStr = String.format("%04d-%02d-%02d", year, month + 1, day)
+                            val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month + 1, day)
                             val record = recordMap[dateStr]
                             
                             val value = when (metric) {
@@ -2372,9 +2373,19 @@ fun DayDetailDialog(
     var showWaterEdit by remember { mutableStateOf(false) }
     var waterInput by remember { mutableStateOf(record?.totalWater?.toString() ?: "0") }
     
-    var showSleepEdit by remember { mutableStateOf(false) }
-    var sleepHoursInput by remember { mutableStateOf((record?.sleepDuration?.div(60) ?: 0).toString()) }
-    var sleepMinutesInput by remember { mutableStateOf((record?.sleepDuration?.rem(60) ?: 0).toString()) }
+    var showSleepEdit by androidx.compose.runtime.saveable.rememberSaveable(date) { mutableStateOf(false) }
+    if (showSleepEdit) {
+        SleepDialog(
+            currentDuration = record?.sleepDuration ?: 0,
+            onDismiss = { showSleepEdit = false },
+            onConfirm = { duration ->
+                onUpdateSleep(duration)
+                showSleepEdit = false
+            },
+            containerColor = cardColor, onContainerColor = onCardColor, accentColor = accentColor
+        )
+        return
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -2450,52 +2461,17 @@ fun DayDetailDialog(
                         ) {
                             Column {
                                 Text("当日睡眠", style = MaterialTheme.typography.labelMedium, color = onCardColor.copy(alpha = 0.72f))
-                                if (showSleepEdit) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
-                                            value = sleepHoursInput,
-                                            onValueChange = { sleepHoursInput = it },
-                                            modifier = Modifier.width(60.dp),
-                                            singleLine = true,
-                                            label = { Text("h") },
-                                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
-                                        )
-                                        OutlinedTextField(
-                                            value = sleepMinutesInput,
-                                            onValueChange = { sleepMinutesInput = it },
-                                            modifier = Modifier.width(60.dp),
-                                            singleLine = true,
-                                            label = { Text("m") },
-                                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
-                                        )
-                                    }
-                                } else {
-                                    val duration = record?.sleepDuration ?: 0
-                                    val h = duration / 60
-                                    val m = duration % 60
-                                    Text(
-                                        text = "${h}h ${m}m",
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accentColor
-                                    )
-                                }
+                                val duration = record?.sleepDuration ?: 0
+                                Text(
+                                    text = "${duration / 60}小时 ${duration % 60}分钟",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = onCardColor
+                                )
                             }
-                            
-                            TextButton(onClick = {
-                                if (showSleepEdit) {
-                                    val h = sleepHoursInput.toIntOrNull() ?: 0
-                                    val m = sleepMinutesInput.toIntOrNull() ?: 0
-                                    val total = h * 60 + m
-                                    if (total >= 0) {
-                                        onUpdateSleep(total)
-                                        showSleepEdit = false
-                                    }
-                                } else {
-                                    showSleepEdit = true
-                                }
-                            }) {
-                                Text(if (showSleepEdit) "保存" else "修改", color = accentColor)
+
+                            TextButton(onClick = { showSleepEdit = true }) {
+                                Text("修改", color = onCardColor)
                             }
                         }
                     }
@@ -2664,7 +2640,7 @@ private fun computeNiceScale(dataMin: Float, dataMax: Float): Triple<Float, Floa
     return Triple(niceMin, niceMax, niceStep)
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MetricTrendChart(
     year: Int,
@@ -2676,7 +2652,7 @@ fun MetricTrendChart(
     accentColor: Color,
     contentColor: Color
 ) {
-    var viewMode by remember { mutableStateOf(TrendPeriod.MONTH) }
+    var viewMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(TrendPeriod.MONTH) }
     var smoothDays by remember { mutableIntStateOf(3) }
 
     val lineColor = accentColor
@@ -2689,8 +2665,12 @@ fun MetricTrendChart(
 
     val today = java.time.LocalDate.now()
     val selectedMonth = month ?: (today.monthValue - 1)
-    val dateRange = remember(year, selectedMonth, viewMode, today) {
-        TrendChartPolicy.dateRange(year, selectedMonth, viewMode, today)
+    var recent by androidx.compose.runtime.saveable.rememberSaveable(year, selectedMonth) {
+        mutableStateOf(year == today.year && selectedMonth == today.monthValue - 1)
+    }
+    val dateRange = remember(year, selectedMonth, viewMode, today, recent) {
+        if (recent) TrendChartPolicy.recentRange(viewMode, today)
+        else TrendChartPolicy.calendarRange(year, selectedMonth, viewMode)
     }
 
     val rawPoints = remember(records, allItems, userProfile, metric, smoothDays, dateRange, today) {
@@ -2730,6 +2710,10 @@ fun MetricTrendChart(
             }
         }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = recent, onClick = { recent = true }, label = { Text("截至今天") })
+            FilterChip(selected = !recent, onClick = { recent = false }, label = { Text("自然周期") })
+        }
         Text(
             "${dateRange.start} 至 ${dateRange.end}",
             style = MaterialTheme.typography.labelSmall,

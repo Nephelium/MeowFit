@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MedicationPolicyTest {
+    @Test fun legacyCatalogPadsAbsentTimeSlotsBeforeAddingAnotherMedicine() {
+        val old = MedicationPolicy.catalog("甲", "", "")
+        val times = (old.map { it.time } + "20:00").joinToString(",")
+        val updated = MedicationPolicy.reconcile(old, "甲,乙", times)
+        assertEquals(listOf("", "20:00"), updated.map { it.time })
+        assertEquals(listOf("乙"), MedicationPolicy.overdue(updated, emptyList(), 1200).map { it.name })
+    }
+
     @Test fun deletingFirstMedicineDoesNotMarkSecondAsTaken() {
         val old = listOf(MedicationDefinition("a", "甲", "08:00"), MedicationDefinition("b", "乙", "09:00"))
         val current = MedicationPolicy.reconcile(old, "乙", "09:00")

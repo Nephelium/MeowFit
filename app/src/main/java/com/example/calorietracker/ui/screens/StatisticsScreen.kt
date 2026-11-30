@@ -65,7 +65,8 @@ enum class ChartMetric(val label: String) {
 fun StatisticsScreen(
     allItems: List<CalorieItemEntity>,
     selectedThemeIndex: Int,
-    weekStartDay: Int = Calendar.SUNDAY
+    weekStartDay: Int = Calendar.SUNDAY,
+    excludedExercises: String = ""
 ) {
     val isDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
     val selectedTheme = remember(selectedThemeIndex) { getTodayVisualTheme(selectedThemeIndex) }
@@ -84,8 +85,9 @@ fun StatisticsScreen(
     }
     
     // Filter items based on tab and date
-    val filteredItems = remember(allItems, selectedTab, currentCalendar.timeInMillis, weekStartDay) {
-        filterItems(allItems, selectedTab, currentCalendar, weekStartDay)
+    val filteredItems = remember(allItems, selectedTab, currentCalendar.timeInMillis, weekStartDay, excludedExercises) {
+        val excludedNames = excludedExercises.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        filterItems(allItems, selectedTab, currentCalendar, weekStartDay, excludedNames)
     }
 
     val durationMap = remember(filteredItems) {
@@ -297,7 +299,7 @@ fun StatisticsScreen(
                     RecordItem(
                         item = item,
                         onDelete = {},
-                        onEdit = {},
+                        onEdit = null,
                         onImagePreview = { previewImagePath = it },
                         containerColor = cardColor,
                         onContainerColor = onCardColor,
@@ -398,9 +400,10 @@ fun DateNavigator(tab: StatsTab, calendar: Calendar, accentColor: Color, textCol
     ) {
         IconButton(
             onClick = { onNavigate(-1) },
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(48.dp),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = accentColor.copy(alpha = 0.14f))
         ) {
-            Icon(Icons.Default.ChevronLeft, null, tint = accentColor)
+            Icon(Icons.Default.ChevronLeft, if (tab == StatsTab.MONTH) "上个月" else "上一${tab.label}", tint = textColor)
         }
         Spacer(modifier = Modifier.width(16.dp))
         Text(
@@ -412,9 +415,10 @@ fun DateNavigator(tab: StatsTab, calendar: Calendar, accentColor: Color, textCol
         Spacer(modifier = Modifier.width(16.dp))
         IconButton(
             onClick = { onNavigate(1) },
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(48.dp),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = accentColor.copy(alpha = 0.14f))
         ) {
-            Icon(Icons.Default.ChevronRight, null, tint = accentColor)
+            Icon(Icons.Default.ChevronRight, if (tab == StatsTab.MONTH) "下个月" else "下一${tab.label}", tint = textColor)
         }
     }
 }
@@ -652,10 +656,11 @@ fun filterItems(
     items: List<CalorieItemEntity>,
     tab: StatsTab,
     calendar: Calendar,
-    weekStartDay: Int = Calendar.SUNDAY
+    weekStartDay: Int = Calendar.SUNDAY,
+    excludedExercises: Set<String> = emptySet()
 ): List<CalorieItemEntity> {
-    val exerciseItems = items.filter { it.type == "exercise" }
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val exerciseItems = items.filter { it.type == "exercise" && it.name !in excludedExercises }
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     
     return when (tab) {
         StatsTab.WEEK -> {
@@ -673,12 +678,12 @@ fun filterItems(
         StatsTab.MONTH -> {
             val year = calendar.get(Calendar.YEAR)
             val month = calendar.get(Calendar.MONTH) + 1
-            val prefix = String.format("%04d-%02d", year, month)
+            val prefix = String.format(java.util.Locale.US, "%04d-%02d", year, month)
             exerciseItems.filter { it.date.startsWith(prefix) }
         }
         StatsTab.YEAR -> {
             val year = calendar.get(Calendar.YEAR)
-            val prefix = String.format("%04d", year)
+            val prefix = String.format(java.util.Locale.US, "%04d", year)
             exerciseItems.filter { it.date.startsWith(prefix) }
         }
         StatsTab.TOTAL -> exerciseItems
@@ -694,11 +699,11 @@ fun generateChartData(
 ): List<Pair<String, Int>> {
     val durationMap = items.associate { it.id to CalorieUtils.parseDuration(it.notes) }
     
-    fun getValue(item: CalorieItemEntity): Int {
+    fun getValue(item: CalorieItemEntity): Double {
         return if (metric == ChartMetric.DURATION) {
-            durationMap[item.id] ?: 0
+            (durationMap[item.id] ?: 0).toDouble()
         } else {
-            item.calories.roundToInt()
+            item.calories
         }
     }
     
@@ -708,9 +713,9 @@ fun generateChartData(
             c.firstDayOfWeek = if (weekStartDay == Calendar.MONDAY) Calendar.MONDAY else Calendar.SUNDAY
             c.set(Calendar.DAY_OF_WEEK, c.firstDayOfWeek)
             (0..6).map { 
-                val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(c.time)
+                val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
                 val dayLabel = SimpleDateFormat("E", Locale.getDefault()).format(c.time) // Mon, Tue...
-                val total = items.filter { it.date == dateStr }.sumOf { getValue(it) }
+                val total = items.filter { it.date == dateStr }.sumOf { getValue(it) }.roundToInt()
                 c.add(Calendar.DAY_OF_MONTH, 1)
                 dayLabel to total
             }
@@ -720,16 +725,16 @@ fun generateChartData(
             c.set(Calendar.DAY_OF_MONTH, 1)
             val maxDays = c.getActualMaximum(Calendar.DAY_OF_MONTH)
             (1..maxDays).map { day ->
-                val dateStr = String.format("%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, day)
-                val total = items.filter { it.date == dateStr }.sumOf { getValue(it) }
+                val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, day)
+                val total = items.filter { it.date == dateStr }.sumOf { getValue(it) }.roundToInt()
                 (if (day % 5 == 0 || day == 1) "$day" else "") to total // Sparse labels
             }
         }
         StatsTab.YEAR -> {
             (0..11).map { month ->
                 val year = calendar.get(Calendar.YEAR)
-                val prefix = String.format("%04d-%02d", year, month + 1)
-                val total = items.filter { it.date.startsWith(prefix) }.sumOf { getValue(it) }
+                val prefix = String.format(java.util.Locale.US, "%04d-%02d", year, month + 1)
+                val total = items.filter { it.date.startsWith(prefix) }.sumOf { getValue(it) }.roundToInt()
                 "${month + 1}" to total
             }
         }
@@ -740,7 +745,7 @@ fun generateChartData(
             
             (startYear..currentYear).map { year ->
                 val yearStr = year.toString()
-                val total = items.filter { it.date.startsWith(yearStr) }.sumOf { getValue(it) }
+                val total = items.filter { it.date.startsWith(yearStr) }.sumOf { getValue(it) }.roundToInt()
                 yearStr to total
             }
         }
@@ -758,7 +763,7 @@ fun formatDuration(minutes: Int): String {
 
 fun getDateOffset(dateStr: String, offset: Int): String {
     try {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val date = sdf.parse(dateStr) ?: Date()
         val c = Calendar.getInstance()
         c.time = date
@@ -775,7 +780,7 @@ fun calculateStreak(items: List<CalorieItemEntity>): Int {
     if (dates.isEmpty()) return 0
     
     var streak = 1
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     
     // Check if streak is active (last date is today or yesterday)
     val today = sdf.format(Date())

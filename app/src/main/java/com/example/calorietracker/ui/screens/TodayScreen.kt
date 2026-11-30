@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
@@ -80,6 +82,7 @@ import com.example.calorietracker.ui.theme.mealCategoryColors
 import com.example.calorietracker.util.BitmapUtils
 import com.example.calorietracker.util.CalorieUtils
 import com.example.calorietracker.domain.BodyWeightPolicy
+import com.example.calorietracker.domain.SleepDurationPolicy
 import com.example.calorietracker.util.ImageStorageUtils
 import java.io.File
 import java.io.FileOutputStream
@@ -143,7 +146,7 @@ private fun allowDecimalInput(text: String): Boolean {
 }
 
 private fun toDateString(year: Int, month: Int, day: Int): String {
-    return String.format(Locale.getDefault(), "%04d-%02d-%02d", year, month + 1, day)
+    return String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day)
 }
 
 private fun parseDateSafe(date: String): Triple<Int, Int, Int>? {
@@ -468,7 +471,7 @@ fun TodayScreen(
     onDeleteItem: (CalorieItemEntity) -> Unit,
     onUpdateItem: suspend (CalorieItemEntity) -> Result<Unit>,
     onUpdateWeight: (Float) -> Unit,
-    onSaveExercise: (String, Double, String, String) -> Unit, // name, calories, startTime, endTime
+    onSaveExercise: suspend (String, Double, String, Int, String) -> Result<Unit>,
     onUpdateWater: (Int) -> Unit,
     onUpdateSleep: (Int) -> Unit, // minutes
     onUpdateMedicationTaken: (String) -> Unit = {}
@@ -497,7 +500,10 @@ fun TodayScreen(
     var showMedicationDialog by remember { mutableStateOf(false) }
     var isTimerRunning by rememberSaveable { mutableStateOf(false) }
     var timerStartTime by rememberSaveable { mutableStateOf<Long?>(null) }
-    var showTimerDialog by remember { mutableStateOf(false) }
+    var showTimerDialog by rememberSaveable { mutableStateOf(false) }
+    var timerDate by rememberSaveable { mutableStateOf(selectedDate) }
+    var stoppedAt by rememberSaveable { mutableLongStateOf(0L) }
+    var savingExercise by remember { mutableStateOf(false) }
     var exerciseName by rememberSaveable { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<CalorieItemEntity?>(null) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
@@ -864,16 +870,28 @@ fun TodayScreen(
     if (showTimerDialog) {
         ExerciseTimerDialog(
             initialName = exerciseName,
+            endTime = stoppedAt,
+            saving = savingExercise,
             startTime = timerStartTime,
             onDismiss = { 
                 showTimerDialog = false 
             },
-            onSave = { name, calories, start, end ->
-                onSaveExercise(name, calories, start, end)
-                showTimerDialog = false
-                isTimerRunning = false
-                timerStartTime = null
-                exerciseName = ""
+            onSave = { name, calories, start, minutes ->
+                if (!savingExercise) {
+                    savingExercise = true
+                    scope.launch {
+                        try {
+                            onSaveExercise(name, calories, start, minutes, timerDate).onSuccess {
+                                showTimerDialog = false
+                                isTimerRunning = false
+                                timerStartTime = null
+                                exerciseName = ""
+                            }.onFailure {
+                                Toast.makeText(context, it.localizedMessage ?: "保存失败，请重试", Toast.LENGTH_LONG).show()
+                            }
+                        } finally { savingExercise = false }
+                    }
+                }
             },
             onDiscard = {
                 showTimerDialog = false
@@ -904,6 +922,7 @@ fun TodayScreen(
                 Button(
                     onClick = {
                         if (exerciseName.isNotBlank()) {
+                            timerDate = selectedDate
                             timerStartTime = System.currentTimeMillis()
                         }
                     },
@@ -966,47 +985,6 @@ fun TodayScreen(
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        floatingActionButton = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                // Water FAB removed as per user request
-
-                // Sleep FAB removed as per user request
-
-                // Timer FAB
-                FloatingActionButton(
-                    onClick = {
-                        if (isTimerRunning && timerStartTime != null) {
-                            // Stop Timer
-                            showTimerDialog = true
-                        } else {
-                            // Start Timer
-                            isTimerRunning = true
-                        }
-                    },
-                    containerColor = if (isTimerRunning) MaterialTheme.colorScheme.error else InfoBlue,
-                    contentColor = Color.White,
-                    shape = CircleShape,
-                    elevation = FloatingActionButtonDefaults.elevation(8.dp)
-                ) {
-                    Icon(
-                        if (isTimerRunning) Icons.Default.Stop else Icons.Default.Timer, 
-                        if (isTimerRunning) "Stop Timer" else "Start Timer"
-                    )
-                }
-
-                FloatingActionButton(
-                    onClick = {
-                        onAddClick(selectedDate)
-                    },
-                    containerColor = dialogAccentColor,
-                    contentColor = PixelInk,
-                    shape = CircleShape,
-                    elevation = FloatingActionButtonDefaults.elevation(8.dp)
-                ) {
-                    Icon(Icons.Default.Add, "Add Item")
-                }
-            }
-        }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
             TodayBackground(
@@ -1034,7 +1012,7 @@ fun TodayScreen(
                 ) {
                     IconButton(onClick = {
                         val cal = Calendar.getInstance()
-                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                         val parsedDate = try { sdf.parse(selectedDate) } catch (_: Exception) { null }
                         if (parsedDate != null) {
                             cal.time = parsedDate
@@ -1056,7 +1034,8 @@ fun TodayScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            CalorieUtils.formatDate(selectedDate),
+                            if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) selectedDate.takeLast(5).replace('-', '/') else CalorieUtils.formatDate(selectedDate),
+                            maxLines = 1,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = dateNavColor
@@ -1083,7 +1062,7 @@ fun TodayScreen(
                     }
                     IconButton(onClick = {
                         val cal = Calendar.getInstance()
-                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                         val parsedDate = try { sdf.parse(selectedDate) } catch (_: Exception) { null }
                         if (parsedDate != null) {
                             cal.time = parsedDate
@@ -1110,6 +1089,25 @@ fun TodayScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = {
+                        if (timerStartTime == null) isTimerRunning = true else {
+                            stoppedAt = System.currentTimeMillis()
+                            showTimerDialog = true
+                        }
+                    }, modifier = Modifier.weight(1f)) {
+                        Icon(if (isTimerRunning) Icons.Default.Stop else Icons.Default.Timer, null, Modifier.size(18.dp), tint = dashboardOnCardColor)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isTimerRunning) "结束运动" else "运动计时", color = dashboardOnCardColor)
+                    }
+                    Button(onClick = { onAddClick(selectedDate) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("添加记录")
+                    }
+                }
+            }
             // Timer Status Banner
             if (isTimerRunning && timerStartTime != null) {
                 item {
@@ -1126,7 +1124,7 @@ fun TodayScreen(
 
             // Summary Card
             item {
-                SummaryCard(userProfile, dailyRecord, effectiveWeight, dashboardCardColor, dashboardOnCardColor, isDarkTheme)
+                SummaryCard(userProfile, dailyRecord, items.any { it.type == "food" }, effectiveWeight, dashboardCardColor, dashboardOnCardColor, isDarkTheme)
             }
 // ...
 
@@ -1756,6 +1754,7 @@ fun EditRecordDialog(
 fun SummaryCard(
     userProfile: UserProfileEntity?,
     dailyRecord: DailyRecordEntity?,
+    hasFood: Boolean,
     effectiveWeight: Float,
     containerColor: Color,
     onContainerColor: Color,
@@ -1796,7 +1795,7 @@ fun SummaryCard(
             
             val isSurplus = balance > 0
             val statusColor = if (isSurplus) MaterialTheme.colorScheme.error else deficitColor()
-            val statusText = if (isSurplus) "今日热量盈余" else "今日热量缺口"
+            val statusText = if (!hasFood) "待记录饮食" else if (isSurplus) "超出摄入目标" else "剩余摄入额度"
             val balanceAbs = Math.abs(balance)
 
             Row(
@@ -1816,7 +1815,7 @@ fun SummaryCard(
                 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        "${if (isSurplus) "+" else "-"}$balanceAbs",
+                        if (hasFood) balanceAbs.toString() else "—",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,
                         color = statusColor
@@ -2381,7 +2380,7 @@ fun resolveDefaultEmoji(context: Context, name: String, type: String): String {
 fun RecordItem(
     item: CalorieItemEntity,
     onDelete: (CalorieItemEntity) -> Unit,
-    onEdit: (CalorieItemEntity) -> Unit,
+    onEdit: ((CalorieItemEntity) -> Unit)?,
     onImagePreview: (String) -> Unit = {},
     containerColor: Color,
     onContainerColor: Color,
@@ -2400,7 +2399,7 @@ fun RecordItem(
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onEdit(item) }
+            .then(if (onEdit != null) Modifier.clickable { onEdit(item) } else Modifier)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -2544,14 +2543,16 @@ fun ExerciseTimerDialog(
     initialName: String,
     startTime: Long?,
     onDismiss: () -> Unit,
-    onSave: (String, Double, String, String) -> Unit,
+    endTime: Long,
+    saving: Boolean,
+    onSave: (String, Double, String, Int) -> Unit,
     onDiscard: () -> Unit,
     containerColor: Color,
     onContainerColor: Color,
     accentColor: Color
 ) {
-    var name by remember { mutableStateOf(initialName) }
-    var calories by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialName) }
+    var calories by rememberSaveable { mutableStateOf("") }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
     if (showDiscardConfirm) {
@@ -2581,7 +2582,6 @@ fun ExerciseTimerDialog(
     }
     
     // Calculate duration
-    val endTime = System.currentTimeMillis()
     val start = startTime ?: endTime
     val durationMillis = endTime - start
     val durationSeconds = durationMillis / 1000
@@ -2596,7 +2596,7 @@ fun ExerciseTimerDialog(
     val startStr = sdf.format(java.util.Date(start))
     val endStr = sdf.format(java.util.Date(endTime))
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = containerColor),
@@ -2644,7 +2644,7 @@ fun ExerciseTimerDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(
-                        onClick = { showDiscardConfirm = true },
+                        enabled = !saving, onClick = { showDiscardConfirm = true },
                         colors = ButtonDefaults.textButtonColors(contentColor = accentColor)
                     ) {
                         Text("放弃")
@@ -2654,9 +2654,10 @@ fun ExerciseTimerDialog(
                         onClick = {
                             val cal = CalorieUtils.parseDecimalInput(calories)
                             if (name.isNotBlank() && cal != null && cal > 0.0) {
-                                onSave(name, cal, startStr, endStr)
+                                onSave(name, cal, startStr, (durationMillis / 60000).coerceAtLeast(0).toInt())
                             }
                         },
+                        enabled = !saving && name.isNotBlank() && (CalorieUtils.parseDecimalInput(calories) ?: 0.0) > 0,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentColor,
                             contentColor = PixelInk
@@ -2679,62 +2680,49 @@ fun SleepDialog(
     onContainerColor: Color,
     accentColor: Color
 ) {
-    var hours by remember { mutableStateOf((currentDuration / 60).toString()) }
-    var minutes by remember { mutableStateOf((currentDuration % 60).toString()) }
-    
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = containerColor),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(24.dp)) {
-                Text("记录睡眠", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = onContainerColor)
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    var hours by rememberSaveable { mutableStateOf((currentDuration / 60).toString()) }
+    var minutes by rememberSaveable { mutableStateOf((currentDuration % 60).toString()) }
+    val duration = SleepDurationPolicy.parse(hours, minutes)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = containerColor,
+        titleContentColor = onContainerColor,
+        textContentColor = onContainerColor,
+        title = { Text("记录睡眠", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
-                        value = hours,
-                        onValueChange = { hours = it },
-                        label = { Text("小时") },
-                        singleLine = true,
+                        value = hours, onValueChange = { hours = it },
+                        label = { Text("小时") }, singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
-                        value = minutes,
-                        onValueChange = { minutes = it },
-                        label = { Text("分钟") },
-                        singleLine = true,
+                        value = minutes, onValueChange = { minutes = it },
+                        label = { Text("分钟") }, singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                 }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("取消")
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(onClick = {
-                        val h = hours.toIntOrNull() ?: 0
-                        val m = minutes.toIntOrNull() ?: 0
-                        val total = h * 60 + m
-                        if (total >= 0) {
-                            onConfirm(total)
-                        }
-                    }) {
-                        Text("保存", color = accentColor)
-                    }
+                if (duration == null) {
+                    Text(
+                        SleepDurationPolicy.ERROR_MESSAGE, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
             }
-        }
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = { duration?.let(onConfirm) },
+                enabled = duration != null,
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = getContentColorForBackground(accentColor))
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = onContainerColor) } }
+    )
 }
 
 @Composable
@@ -3007,7 +2995,8 @@ fun generateTodayLongScreenshot(
     canvas.drawRoundRect(summaryRect, 44f, 44f, paint)
     paint.clearShadowLayer()
 
-    val statusText = if (balance > 0) "今日热量盈余" else "今日热量缺口"
+    val hasFood = items.any { it.type == "food" }
+    val statusText = if (!hasFood) "待记录饮食" else if (balance > 0) "超出摄入目标" else "剩余摄入额度"
     val statusColor = if (balance > 0) android.graphics.Color.parseColor("#D32F2F") else android.graphics.Color.parseColor("#4CAF50")
     val balanceAbs = kotlin.math.abs(balance)
     val limit = target + burned
@@ -3025,7 +3014,7 @@ fun generateTodayLongScreenshot(
     canvas.drawText(statusText, leftX, summaryTop + 138f, textPaint)
 
     val rightX = width - padding - 50f
-    val balanceText = "${if (balance > 0) "+" else "-"}$balanceAbs"
+    val balanceText = if (hasFood) balanceAbs.toString() else "—"
     textPaint.textAlign = android.graphics.Paint.Align.RIGHT
     textPaint.textSize = 68f
     canvas.drawText(balanceText, rightX, summaryTop + 126f, textPaint)

@@ -46,7 +46,7 @@ object CalorieUtils {
     }
 
     fun getTodayString(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         return sdf.format(Date())
     }
 
@@ -63,7 +63,7 @@ object CalorieUtils {
 
     fun formatDate(dateStr: String): String {
         try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val date = sdf.parse(dateStr)
             val outputFormat = SimpleDateFormat("MM月dd日", Locale.CHINESE)
             return outputFormat.format(date ?: Date())

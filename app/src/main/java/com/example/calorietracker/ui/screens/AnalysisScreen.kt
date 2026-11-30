@@ -210,7 +210,7 @@ fun AnalysisScreen(
                 .catch { e ->
                     android.util.Log.e("AnalysisScreen", "DB query failed", e)
                     summariesLoadFailed = true
-                    emit(emptyList())
+
                 }
                 .collect { list ->
                     summaries = list
@@ -485,7 +485,7 @@ fun AnalysisScreen(
                                 )
                             } else {
                                 Text(
-                                    "无数据",
+                                    "未生成",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                     color = onCardColor.copy(alpha = 0.35f)
                                 )
@@ -947,7 +947,7 @@ fun WeeklySummaryCard(
         AlertDialog(
             onDismissRequest = { showReanalyzeConfirm = false },
             title = { Text("重新分析", color = onCardColor) },
-            text = { Text("确定要重新分析 ${getWeekLabel(summary.weekStartDate)} 的周报吗？将调用 AI 重新生成分析内容。", color = onCardColor.copy(alpha = 0.8f)) },
+            text = { Text("确定要重新分析 ${getWeekLabel(summary.weekStartDate)} 的周报吗？将调用 AI 生成新内容，成功后会清空这周的历史对话。", color = onCardColor.copy(alpha = 0.8f)) },
             confirmButton = {
                 TextButton(onClick = {
                     showReanalyzeConfirm = false
@@ -968,7 +968,7 @@ fun WeeklySummaryCard(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除周报", color = onCardColor) },
-            text = { Text("确定要删除 ${getWeekLabel(summary.weekStartDate)} 的周报吗？删除后可以重新生成。", color = onCardColor.copy(alpha = 0.8f)) },
+            text = { Text("确定要删除 ${getWeekLabel(summary.weekStartDate)} 的周报吗？历史对话会保留，重新生成后可继续查看。", color = onCardColor.copy(alpha = 0.8f)) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false

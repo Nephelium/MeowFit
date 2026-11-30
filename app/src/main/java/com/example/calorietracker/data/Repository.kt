@@ -6,6 +6,7 @@ import com.example.calorietracker.util.CalorieUtils
 import com.example.calorietracker.util.ImageStorageUtils
 import com.example.calorietracker.domain.MedicationPolicy
 import com.example.calorietracker.domain.BodyWeightPolicy
+import com.example.calorietracker.domain.SleepDurationPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 
@@ -133,9 +134,10 @@ class CalorieRepository(
     }
 
     suspend fun updateSleep(date: String, duration: Int) {
+        require(duration in SleepDurationPolicy.validMinutes) { SleepDurationPolicy.ERROR_MESSAGE }
         database.withTransaction {
             ensureDailyRecord(date)
-            recordDao.updateSleepValue(date, duration.coerceAtLeast(0))
+            recordDao.updateSleepValue(date, duration)
         }
     }
 

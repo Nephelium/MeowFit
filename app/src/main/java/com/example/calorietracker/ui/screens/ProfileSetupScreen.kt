@@ -59,7 +59,7 @@ fun ProfileSetupScreen(
         val y = birthYear.toIntOrNull() ?: 2000
         val m = birthMonth.toIntOrNull() ?: 1
         val d = birthDay.toIntOrNull() ?: 1
-        val dateStr = String.format("%04d-%02d-%02d", y, m, d)
+        val dateStr = String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d)
         CalorieUtils.calculateAge(dateStr)
     }
 

@@ -16,15 +16,24 @@ data class TrendDateRange(val start: LocalDate, val end: LocalDate) {
 }
 
 object TrendChartPolicy {
+    fun recentRange(period: TrendPeriod, today: LocalDate): TrendDateRange {
+        val months = when (period) {
+            TrendPeriod.MONTH -> 1L
+            TrendPeriod.QUARTER -> 3L
+            TrendPeriod.YEAR -> 12L
+        }
+        return TrendDateRange(today.minusMonths(months), today)
+    }
+
     /** month 使用 Calendar 的 0..11 编号。 */
-    fun dateRange(year: Int, month: Int, period: TrendPeriod, today: LocalDate): TrendDateRange {
+    fun calendarRange(year: Int, month: Int, period: TrendPeriod): TrendDateRange {
         val monthStart = LocalDate.of(year, month + 1, 1)
         val monthEnd = monthStart.plusMonths(1).minusDays(1)
         return when (period) {
             TrendPeriod.MONTH -> TrendDateRange(monthStart, monthEnd)
             TrendPeriod.QUARTER -> {
-                val end = if (today.year == year && today.monthValue == month + 1) today else monthEnd
-                TrendDateRange(end.minusMonths(3), end)
+                val start = monthStart.withMonth(month / 3 * 3 + 1)
+                TrendDateRange(start, start.plusMonths(3).minusDays(1))
             }
             TrendPeriod.YEAR -> TrendDateRange(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
         }

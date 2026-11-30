@@ -105,6 +105,25 @@ class BackupCompatibilityTest {
         }
     }
 
+    @Test fun nonemptyManualExportResumesAutomaticBackup() = runBlocking {
+        manager.setAutoBackupSuspended(true)
+        try {
+            CalorieRepository(db, context).updateWater("2026-11-30", 250)
+            val target = File.createTempFile("manual", ".zip", context.cacheDir)
+            assertTrue(manager.lastError, manager.performManualBackup(Uri.fromFile(target)))
+            assertTrue(target.length() > 0)
+            assertFalse(manager.isAutoBackupSuspended())
+        } finally { manager.setAutoBackupSuspended(false) }
+    }
+
+    @Test fun identicalLegacyRowsStayDistinctAcrossRepeatedRestore() = runBlocking {
+        val row = """{"date":"2026-09-03","type":"food","name":"苹果","calories":52}"""
+        val target = zip("""{"version":1,"calorieItems":[$row,$row]}""")
+        repeat(2) { assertTrue(manager.lastError, manager.restoreFromUri(Uri.fromFile(target))) }
+        assertEquals(2, db.recordDao().getItemsForDateSync("2026-09-03").size)
+        assertEquals(104, db.recordDao().getDailyRecordSync("2026-09-03")!!.totalIntake)
+    }
+
     @Test fun itemOnlyBackupKeepsExistingDailyValues() = runBlocking {
         CalorieRepository(db, context).updateWater("2026-09-03", 800)
         val target = zip("""{"version":7,"calorieItems":[{"id":"apple","date":"2026-09-03","type":"food","name":"苹果","calories":52}]}""")

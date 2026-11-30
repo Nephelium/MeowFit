@@ -417,18 +417,12 @@ fun MainApp(
                     onUpdateWater = { viewModel.updateWater(it, selectedDate) },
                     onUpdateSleep = { viewModel.updateSleep(it, selectedDate) },
                     onUpdateMedicationTaken = { viewModel.updateMedicationTaken(selectedDate, it) },
-                    onSaveExercise = { name, calories, startTime, endTime ->
-                        val minutes = com.example.calorietracker.util.CalorieUtils.calculateDuration(startTime, endTime)
-                        val notes = if (minutes > 0) "时长: ${minutes}分钟" else ""
-                        
-                        viewModel.addRecordItem(
-                            type = "exercise",
-                            name = name,
-                            calories = calories.toDouble(),
-                            time = startTime,
-                            notes = notes,
-                            targetDate = selectedDate
+                    onSaveExercise = { name, calories, startTime, minutes, date ->
+                        val entry = com.example.calorietracker.data.RecordItemDraft(
+                            type = "exercise", name = name, calories = calories, time = startTime,
+                            notes = if (minutes > 0) "时长: ${minutes}分钟" else ""
                         )
+                        viewModel.saveRecordItems(listOf(entry), date)
                     }
                 )
 
@@ -460,7 +454,8 @@ fun MainApp(
                     StatisticsScreen(
                         allItems = allItems,
                         selectedThemeIndex = selectedThemeIndex,
-                        weekStartDay = userProfile?.weekStartDay ?: java.util.Calendar.SUNDAY
+                        weekStartDay = userProfile?.weekStartDay ?: java.util.Calendar.SUNDAY,
+                        excludedExercises = userProfile?.excludedExercises.orEmpty()
                     )
                 }
             }

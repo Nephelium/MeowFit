@@ -377,7 +377,7 @@ class BackupManager(
         require(listOf("userProfile", "dailyRecords", "calorieItems", "aiChatMessages", "weeklySummaries", "foodTemplates").any { obj.has(it) }) { "文件不包含 MeowFit 备份数据" }
         val userProfile = parseUserProfile(obj)
         val dailyRecords = parseDailyRecords(obj)
-        val calorieItems = parseCalorieItems(obj)
+        val calorieItems = parseCalorieItems(obj, backupJson)
         val weeklySummaries = parseWeeklySummaries(obj)
         val foodTemplates = parseFoodTemplates(obj)
         val version = if (obj.has("version")) requireNotNull(obj.getSafeInt("version")) { "备份版本无效" } else 1
@@ -415,10 +415,14 @@ class BackupManager(
         }
     }
 
-    private fun parseCalorieItems(obj: JsonObject): List<CalorieItemEntity> {
-        return parseArray(obj.get("calorieItems")).mapNotNull { element ->
+    private fun parseCalorieItems(obj: JsonObject, source: String): List<CalorieItemEntity> {
+        val fingerprint by lazy { UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)) }
+        return parseArray(obj.get("calorieItems")).mapIndexed { index, element ->
             require(!element.isJsonNull) { "备份存在空条目" }
-            gson.fromJson(element, CalorieItemEntity::class.java)
+            val item = gson.fromJson(element, CalorieItemEntity::class.java)
+            if (item.id.isNullOrBlank()) item.copy(id = "legacy-$fingerprint-$index",
+                name = item.name.orEmpty(), time = item.time.orEmpty(), createdAt = item.createdAt.orEmpty())
+            else item
         }
     }
 
@@ -763,21 +767,20 @@ class BackupManager(
                     return false
                 }
 
-                // A valid new copy is now visible. Rotate the old copy to *_previous instead of deleting it.
-                redundant.forEach { runCatching { resolver.delete(it, null, null) } }
-                existingUri?.let { oldUri ->
+                fun rename(target: Uri, name: String): Boolean = resolver.update(target,
+                    android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    }, null, null) > 0
+
+                // Publish the new latest first. MediaStore can assign a numbered name on collision.
+                if (!rename(outputUri, filename)) return false
+                if (existingUri != null) {
                     previousCopies.forEach { runCatching { resolver.delete(it, null, null) } }
-                    val rotated = runCatching {
-                        resolver.update(oldUri, android.content.ContentValues().apply {
-                            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, AUTO_BACKUP_PREVIOUS_NAME)
-                        }, null, null) > 0
-                    }.getOrDefault(false)
-                    if (!rotated) runCatching { resolver.delete(oldUri, null, null) }
+                    if (!rename(existingUri, AUTO_BACKUP_PREVIOUS_NAME)) return false
+                    redundant.forEach { runCatching { resolver.delete(it, null, null) } }
+                    runCatching { rename(outputUri, filename) }
                 }
-                val renameValues = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                }
-                resolver.update(outputUri, renameValues, null, null) > 0
+                true
             } else {
                 val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                 val appDir = File(downloadsDir, "MeowFit")
@@ -789,9 +792,7 @@ class BackupManager(
                         FileOutputStream(staging).use { output -> input.copyTo(output) }
                     }
                     if (file.exists()) {
-                        runCatching {
-                            Files.copy(file.toPath(), File(appDir, AUTO_BACKUP_PREVIOUS_NAME).toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        }
+                        Files.copy(file.toPath(), File(appDir, AUTO_BACKUP_PREVIOUS_NAME).toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
                     if (!replaceFileAtomically(staging, file)) return false
                 } finally {
@@ -820,6 +821,7 @@ class BackupManager(
                 } finally {
                     temp.delete()
                 }
+                if (AutoBackupPolicy.hasUserData(payload.data.contentSummary())) setAutoBackupSuspended(false)
                 true
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

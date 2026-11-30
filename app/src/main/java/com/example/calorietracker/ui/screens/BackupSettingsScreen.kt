@@ -82,7 +82,7 @@ fun BackupSettingsScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("自动备份", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("系统每天会自动备份当前数据，覆盖前一天的自动备份文件。", style = MaterialTheme.typography.bodyMedium)
+                    Text("启动时检查当天备份。下载目录保留最近两份，清空数据后暂停自动备份。", style = MaterialTheme.typography.bodyMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("上次自动备份: $lastAutoBackup", style = MaterialTheme.typography.bodySmall, color = accentColor)
                 }

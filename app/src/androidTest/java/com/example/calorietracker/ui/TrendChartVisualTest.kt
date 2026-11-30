@@ -50,16 +50,19 @@ class TrendChartVisualTest {
     }
 
     private fun verifyFullQuarter(dark: Boolean) {
-        val start = TrendChartPolicy.dateRange(today.year, today.monthValue - 1, TrendPeriod.QUARTER, today).start
+        val start = TrendChartPolicy.recentRange(TrendPeriod.QUARTER, today).start
         val records = (0L..92L step 2).mapNotNull { offset ->
             val date = start.plusDays(offset)
             if (date > today) null else DailyRecordEntity(date = date.toString(), weight = 69f - offset * 0.02f)
         }
         showChart(today, records, dark)
         compose.onNodeWithText("季").performClick()
-        val range = TrendChartPolicy.dateRange(today.year, today.monthValue - 1, TrendPeriod.QUARTER, today)
+        val range = TrendChartPolicy.recentRange(TrendPeriod.QUARTER, today)
         compose.onNodeWithText("${range.start} 至 ${range.end}").assertIsDisplayed()
         capture(if (dark) "trend-quarter-dark" else "trend-quarter-light")
+        compose.onNodeWithText("自然周期").performClick()
+        val natural = TrendChartPolicy.calendarRange(today.year, today.monthValue - 1, TrendPeriod.QUARTER)
+        compose.onNodeWithText("${natural.start} 至 ${natural.end}").assertIsDisplayed()
     }
 
     @Test fun fullQuarterLight() = verifyFullQuarter(false)
@@ -79,7 +82,7 @@ class TrendChartVisualTest {
         showChart(today, listOf(DailyRecordEntity(date = today.toString(), weight = 68f)))
         listOf("年" to TrendPeriod.YEAR, "季" to TrendPeriod.QUARTER, "月" to TrendPeriod.MONTH).forEach { (label, period) ->
             compose.onNodeWithText(label).performClick()
-            val range = TrendChartPolicy.dateRange(today.year, today.monthValue - 1, period, today)
+            val range = TrendChartPolicy.recentRange(period, today)
             compose.onNodeWithText("${range.start} 至 ${range.end}").assertIsDisplayed()
         }
     }
